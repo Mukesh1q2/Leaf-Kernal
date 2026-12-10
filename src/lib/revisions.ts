@@ -22,7 +22,8 @@ const getAllRevisions = (): RevisionRecord[] => {
 
 const saveAllRevisions = (list: RevisionRecord[]) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(-200))); // Keep last 200 revisions
+    // Revisions are prepended with unshift(), so keep the newest 200 items from the head
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 200)));
   } catch {}
 };
 

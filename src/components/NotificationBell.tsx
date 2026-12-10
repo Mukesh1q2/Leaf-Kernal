@@ -17,10 +17,14 @@ const NotificationBell = () => {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className="relative p-2 text-foreground hover:text-secondary transition-colors" aria-label="Notifications">
+        <button
+          type="button"
+          className="relative min-w-[44px] min-h-[44px] flex items-center justify-center text-foreground hover:text-secondary transition-colors rounded-full hover:bg-muted"
+          aria-label="Notifications"
+        >
           <Bell size={20} />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
+            <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
@@ -38,25 +42,54 @@ const NotificationBell = () => {
         <div className="max-h-96 overflow-y-auto">
           {notifications.length === 0 ? (
             <p className="p-6 text-center text-sm text-muted-foreground">No notifications yet</p>
-          ) : notifications.map((n) => {
-            const inner = (
-              <div className={`flex items-start gap-2 p-3 border-b hover:bg-muted/50 transition-colors ${!n.is_read ? "bg-muted/30" : ""}`}>
-                <div className="flex-1 min-w-0">
+          ) : (
+            notifications.map((n) => {
+              const contentBody = (
+                <>
                   <p className="text-sm font-medium truncate">{n.title}</p>
                   {n.message && <p className="text-xs text-muted-foreground line-clamp-2">{n.message}</p>}
-                  <p className="text-[10px] text-muted-foreground mt-1">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</p>
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
+                  </p>
+                </>
+              );
+              return (
+                <div
+                  key={n.id}
+                  className={`flex items-start gap-2 p-3 border-b hover:bg-muted/50 transition-colors ${!n.is_read ? "bg-muted/30" : ""}`}
+                >
+                  {n.link ? (
+                    <Link
+                      to={n.link}
+                      onClick={() => {
+                        markRead(n.id);
+                        setOpen(false);
+                      }}
+                      className="flex-1 min-w-0"
+                    >
+                      {contentBody}
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => markRead(n.id)}
+                      className="flex-1 min-w-0 text-left"
+                    >
+                      {contentBody}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => remove(n.id)}
+                    className="text-muted-foreground hover:text-destructive p-1.5 shrink-0 rounded"
+                    aria-label={`Dismiss notification ${n.title}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); remove(n.id); }} className="text-muted-foreground hover:text-destructive p-1" aria-label="Dismiss">
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-            return n.link ? (
-              <Link key={n.id} to={n.link} onClick={() => { markRead(n.id); setOpen(false); }}>{inner}</Link>
-            ) : (
-              <div key={n.id} onClick={() => markRead(n.id)} role="button">{inner}</div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </PopoverContent>
     </Popover>

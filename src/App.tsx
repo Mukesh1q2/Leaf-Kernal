@@ -1,16 +1,20 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { AuthProvider } from "@/contexts/AuthContext";
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { WishlistProvider } from "@/contexts/WishlistContext";
 import { NotificationsProvider } from "@/contexts/NotificationsContext";
 import ChatWidget from "@/components/ChatWidget";
 import RouteTracker from "@/components/RouteTracker";
 import MobileBottomNav from "@/components/MobileBottomNav";
+import { getFeatureFlags } from "@/lib/featureFlags";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
+import { supabase } from "@/integrations/supabase/client";
+import { Leaf, Mail, Phone } from "lucide-react";
 
 // Eager import for home landing page
 import Index from "./pages/Index";
@@ -39,6 +43,7 @@ const Quiz = lazy(() => import("./pages/Quiz"));
 const ShippingPolicy = lazy(() => import("./pages/ShippingPolicy"));
 const ReturnRefundPolicy = lazy(() => import("./pages/ReturnRefundPolicy"));
 const TermsConditions = lazy(() => import("./pages/TermsConditions"));
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 // Lazy imports for admin pages
@@ -81,6 +86,153 @@ const PageLoader = () => (
   </div>
 );
 
+const MAINTENANCE_EXEMPT_PREFIXES = [
+  "/admin",
+  "/auth",
+  "/forgot-password",
+  "/reset-password",
+  "/privacy-policy",
+  "/terms-conditions",
+  "/shipping-policy",
+  "/return-policy",
+];
+
+const StorefrontShell = () => {
+  const { settings } = useStoreSettings();
+  const { user } = useAuth();
+  const location = useLocation();
+  const [isStaff, setIsStaff] = useState(false);
+
+  // Hydrate runtime feature flags on startup so sync checks match live CMS toggles
+  useEffect(() => {
+    getFeatureFlags().catch(() => {});
+  }, []);
+
+  const isExemptRoute = MAINTENANCE_EXEMPT_PREFIXES.some((prefix) =>
+    location.pathname.startsWith(prefix)
+  );
+
+  useEffect(() => {
+    if (!settings.maintenance_mode || !user) {
+      setIsStaff(false);
+      return;
+    }
+    let mounted = true;
+    supabase.rpc("has_cms_access", { _user_id: user.id }).then(({ data, error }) => {
+      if (mounted) setIsStaff(!error && Boolean(data));
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [settings.maintenance_mode, user]);
+
+  if (settings.maintenance_mode && !isExemptRoute && !isStaff) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-background px-6 text-center">
+        <div className="max-w-md space-y-5 p-8 rounded-2xl border border-border bg-card shadow-sm">
+          <div className="w-14 h-14 rounded-full bg-primary/10 text-primary mx-auto flex items-center justify-center">
+            <Leaf size={28} />
+          </div>
+          <h1 className="text-2xl font-heading font-bold text-foreground">
+            {settings.store_name} Is Undergoing Scheduled Maintenance
+          </h1>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            We are refreshing our shelves and wellness experience. We will be back online shortly.
+          </p>
+          <div className="pt-2 space-y-2 text-xs text-muted-foreground border-t border-border">
+            <p className="flex items-center justify-center gap-2">
+              <Mail size={14} className="text-primary" />
+              <a href={`mailto:${settings.contact_email}`} className="hover:underline">
+                {settings.contact_email}
+              </a>
+            </p>
+            <p className="flex items-center justify-center gap-2">
+              <Phone size={14} className="text-primary" />
+              <span>{settings.support_phone}</span>
+            </p>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <>
+      {settings.maintenance_mode && isStaff && !isExemptRoute && (
+        <div className="bg-amber-700 text-white text-xs text-center py-1.5 px-4 font-medium">
+          Storefront Maintenance Mode is ON (visible to CMS staff only)
+        </div>
+      )}
+      <RouteTracker />
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/" element={<Index />} />
+          <Route path="/shop" element={<Shop />} />
+          <Route path="/bundles" element={<Bundles />} />
+          <Route path="/product/:slug" element={<ProductDetail />} />
+          <Route path="/cart" element={<Cart />} />
+          <Route path="/wishlist" element={<Wishlist />} />
+          <Route path="/auth" element={<Auth />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/account" element={<Account />} />
+          <Route path="/about" element={<About />} />
+          <Route path="/blog" element={<Blog />} />
+          <Route path="/blog/:slug" element={<BlogPost />} />
+          <Route path="/faq" element={<FAQ />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/checkout/success" element={<CheckoutSuccess />} />
+          <Route path="/checkout/cancel" element={<CheckoutCancel />} />
+          <Route path="/referral" element={<ReferralProgram />} />
+          <Route path="/loyalty" element={<LoyaltyPoints />} />
+          <Route path="/track" element={<TrackOrder />} />
+          <Route path="/track/:orderId" element={<TrackOrder />} />
+          <Route path="/quiz" element={<Quiz />} />
+          <Route path="/shipping-policy" element={<ShippingPolicy />} />
+          <Route path="/return-policy" element={<ReturnRefundPolicy />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms-conditions" element={<TermsConditions />} />
+          <Route path="/admin/login" element={<AdminLogin />} />
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route index element={<AdminDashboard />} />
+            <Route path="dashboard" element={<AdminDashboard />} />
+            <Route path="products" element={<AdminProducts />} />
+            <Route path="orders" element={<AdminOrders />} />
+            <Route path="deliveries" element={<AdminDeliveries />} />
+            <Route path="blog" element={<AdminBlog />} />
+            <Route path="faqs" element={<AdminFAQs />} />
+            <Route path="reviews" element={<AdminReviews />} />
+            <Route path="coupons" element={<AdminCoupons />} />
+            <Route path="banners" element={<AdminBanners />} />
+            <Route path="announcements" element={<AdminAnnouncements />} />
+            <Route path="customers" element={<AdminCustomers />} />
+            <Route path="testimonials" element={<AdminTestimonials />} />
+            <Route path="inventory" element={<AdminInventory />} />
+            <Route path="settings" element={<AdminSettings />} />
+            <Route path="settings/features" element={<AdminFeatureControls />} />
+            <Route path="activity" element={<AdminActivity />} />
+            <Route path="analytics" element={<AdminAnalytics />} />
+            <Route path="users" element={<AdminUsers />} />
+            <Route path="bundles" element={<AdminBundles />} />
+            <Route path="abandoned-carts" element={<AdminAbandonedCarts />} />
+            <Route path="loyalty" element={<AdminLoyalty />} />
+            <Route path="referrals" element={<AdminReferrals />} />
+            <Route path="categories" element={<AdminCategories />} />
+            <Route path="health-concerns" element={<AdminHealthConcerns />} />
+            <Route path="pincodes" element={<AdminPincodes />} />
+            <Route path="inquiries" element={<AdminInquiries />} />
+            <Route path="subscriptions" element={<AdminSubscriptions />} />
+            <Route path="media" element={<AdminMedia />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+      <MobileBottomNav />
+      <ChatWidget />
+    </>
+  );
+};
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
@@ -91,71 +243,7 @@ const App = () => (
               <Toaster />
               <Sonner />
               <BrowserRouter>
-                <RouteTracker />
-                <Suspense fallback={<PageLoader />}>
-                  <Routes>
-                    <Route path="/" element={<Index />} />
-                    <Route path="/shop" element={<Shop />} />
-                    <Route path="/bundles" element={<Bundles />} />
-                    <Route path="/product/:slug" element={<ProductDetail />} />
-                    <Route path="/cart" element={<Cart />} />
-                    <Route path="/wishlist" element={<Wishlist />} />
-                    <Route path="/auth" element={<Auth />} />
-                    <Route path="/forgot-password" element={<ForgotPassword />} />
-                    <Route path="/reset-password" element={<ResetPassword />} />
-                    <Route path="/account" element={<Account />} />
-                    <Route path="/about" element={<About />} />
-                    <Route path="/blog" element={<Blog />} />
-                    <Route path="/blog/:slug" element={<BlogPost />} />
-                    <Route path="/faq" element={<FAQ />} />
-                    <Route path="/contact" element={<Contact />} />
-                    <Route path="/checkout/success" element={<CheckoutSuccess />} />
-                    <Route path="/checkout/cancel" element={<CheckoutCancel />} />
-                    <Route path="/referral" element={<ReferralProgram />} />
-                    <Route path="/loyalty" element={<LoyaltyPoints />} />
-                    <Route path="/track" element={<TrackOrder />} />
-                    <Route path="/track/:orderId" element={<TrackOrder />} />
-                    <Route path="/quiz" element={<Quiz />} />
-                    <Route path="/shipping-policy" element={<ShippingPolicy />} />
-                    <Route path="/return-policy" element={<ReturnRefundPolicy />} />
-                    <Route path="/terms-conditions" element={<TermsConditions />} />
-                    <Route path="/admin/login" element={<AdminLogin />} />
-                    <Route path="/admin" element={<AdminLayout />}>
-                      <Route index element={<AdminDashboard />} />
-                      <Route path="dashboard" element={<AdminDashboard />} />
-                      <Route path="products" element={<AdminProducts />} />
-                      <Route path="orders" element={<AdminOrders />} />
-                      <Route path="deliveries" element={<AdminDeliveries />} />
-                      <Route path="blog" element={<AdminBlog />} />
-                      <Route path="faqs" element={<AdminFAQs />} />
-                      <Route path="reviews" element={<AdminReviews />} />
-                      <Route path="coupons" element={<AdminCoupons />} />
-                      <Route path="banners" element={<AdminBanners />} />
-                      <Route path="announcements" element={<AdminAnnouncements />} />
-                      <Route path="customers" element={<AdminCustomers />} />
-                      <Route path="testimonials" element={<AdminTestimonials />} />
-                      <Route path="inventory" element={<AdminInventory />} />
-                      <Route path="settings" element={<AdminSettings />} />
-                      <Route path="settings/features" element={<AdminFeatureControls />} />
-                      <Route path="activity" element={<AdminActivity />} />
-                      <Route path="analytics" element={<AdminAnalytics />} />
-                      <Route path="users" element={<AdminUsers />} />
-                      <Route path="bundles" element={<AdminBundles />} />
-                      <Route path="abandoned-carts" element={<AdminAbandonedCarts />} />
-                      <Route path="loyalty" element={<AdminLoyalty />} />
-                      <Route path="referrals" element={<AdminReferrals />} />
-                      <Route path="categories" element={<AdminCategories />} />
-                      <Route path="health-concerns" element={<AdminHealthConcerns />} />
-                      <Route path="pincodes" element={<AdminPincodes />} />
-                      <Route path="inquiries" element={<AdminInquiries />} />
-                      <Route path="subscriptions" element={<AdminSubscriptions />} />
-                      <Route path="media" element={<AdminMedia />} />
-                    </Route>
-                    <Route path="*" element={<NotFound />} />
-                  </Routes>
-                </Suspense>
-                <MobileBottomNav />
-                <ChatWidget />
+                <StorefrontShell />
               </BrowserRouter>
             </TooltipProvider>
           </NotificationsProvider>

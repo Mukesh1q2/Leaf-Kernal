@@ -10,7 +10,13 @@ const BestSellers = () => {
   const { addToCart } = useCart();
 
   useEffect(() => {
-    supabase.from("products").select("*").eq("is_featured", true).order("review_count", { ascending: false }).limit(8)
+    supabase
+      .from("products")
+      .select("*")
+      .eq("is_active", true)
+      .eq("is_featured", true)
+      .order("review_count", { ascending: false })
+      .limit(8)
       .then(({ data }) => setProducts(data || []));
   }, []);
 
@@ -66,7 +72,17 @@ const BestSellers = () => {
                     <span className="text-lg font-bold text-foreground">₹{product.price}</span>
                     {product.original_price && <span className="text-sm text-muted-foreground line-through">₹{product.original_price}</span>}
                   </div>
-                  <button onClick={() => addToCart(product.id)} className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-forest-light transition-colors" aria-label={`Add ${product.name} to cart`}>
+                  <button
+                    type="button"
+                    disabled={product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0}
+                    onClick={() => addToCart(product.id)}
+                    className="w-11 h-11 md:w-10 md:h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-forest-light transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    aria-label={
+                      product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0
+                        ? `${product.name} out of stock`
+                        : `Add ${product.name} to cart`
+                    }
+                  >
                     <ShoppingBag size={16} />
                   </button>
                 </div>

@@ -90,19 +90,24 @@ export function filterOrdersByDateRange(
   startDate?: string | null,
   endDate?: string | null
 ): RawOrder[] {
+  const startBoundary = startDate
+    ? /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+      ? new Date(`${startDate}T00:00:00+05:30`).getTime()
+      : new Date(startDate).setHours(0, 0, 0, 0)
+    : null;
+  const endBoundary = endDate
+    ? /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+      ? new Date(`${endDate}T23:59:59.999+05:30`).getTime()
+      : new Date(endDate).setHours(23, 59, 59, 999)
+    : null;
+
   return orders.filter((order) => {
     if (!order.created_at) return false;
     const orderTime = new Date(order.created_at).getTime();
     if (isNaN(orderTime)) return false;
 
-    if (startDate) {
-      const start = new Date(startDate).setHours(0, 0, 0, 0);
-      if (orderTime < start) return false;
-    }
-    if (endDate) {
-      const end = new Date(endDate).setHours(23, 59, 59, 999);
-      if (orderTime > end) return false;
-    }
+    if (startBoundary !== null && !isNaN(startBoundary) && orderTime < startBoundary) return false;
+    if (endBoundary !== null && !isNaN(endBoundary) && orderTime > endBoundary) return false;
     return true;
   });
 }

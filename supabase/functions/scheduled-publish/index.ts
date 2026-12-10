@@ -44,13 +44,14 @@ Deno.serve(async (req) => {
     console.error("Error auto-publishing blog posts:", postErr);
   }
 
-  // Auto-activate scheduled banners
+  // Auto-activate scheduled banners (skip ones already past ends_at)
   const { data: activatedBanners, error: bannerActErr } = await supabase
     .from("banners")
     .update({ is_active: true })
     .lte("starts_at", now)
     .eq("is_active", false)
     .not("starts_at", "is", null)
+    .or(`ends_at.is.null,ends_at.gt.${now}`)
     .select("id, title");
 
   if (bannerActErr) {

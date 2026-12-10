@@ -37,7 +37,7 @@ const Bundles = () => {
   const [bundles, setBundles] = useState<BundleWithItems[]>([]);
   const [loading, setLoading] = useState(true);
   const [addingId, setAddingId] = useState<string | null>(null);
-  const { addToCart } = useCart();
+  const { addBundleToCart } = useCart();
 
   useEffect(() => {
     let mounted = true;
@@ -111,10 +111,7 @@ const Bundles = () => {
 
     setAddingId(bundle.id);
     try {
-      for (const item of bundle.items) {
-        await addToCart(item.product.id, item.quantity);
-      }
-      toast.success(`Added ${bundle.name} (${bundle.items.length} items) to your cart! 🌿`);
+      await addBundleToCart(bundle.id, 1);
     } catch {
       toast.error("Could not add bundle to cart. Please try again.");
     } finally {

@@ -1,163 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-interface EmailDispatchParams {
-  orderId: string;
-  recipientEmail: string;
-  total: number;
-  subtotal: number;
-  shipping: number;
-  discount: number;
-  addressSnapshot: any;
-  paymentId: string;
-  supabase: any;
-}
-
-async function dispatchOrderConfirmationEmail(params: EmailDispatchParams): Promise<boolean> {
-  const { orderId, recipientEmail, total, subtotal, shipping, discount, addressSnapshot, paymentId, supabase } = params;
-
-  const { data: items } = await supabase
-    .from("order_items")
-    .select("product_name, quantity, price")
-    .eq("order_id", orderId);
-
-  const customerName = addressSnapshot?.name || "Valued Customer";
-  const shortOrderId = orderId.slice(0, 8).toUpperCase();
-  const trackingUrl = `https://www.leafandkernel.com/track/${orderId}?email=${encodeURIComponent(recipientEmail)}`;
-
-  const itemsHtml = (items || [])
-    .map(
-      (item: any) => `
-      <tr>
-        <td style="padding: 10px 0; border-bottom: 1px solid #f0ede6; font-size: 14px; color: #2d3748;">
-          <strong>${item.product_name || "Superfood Product"}</strong>
-        </td>
-        <td style="padding: 10px 0; border-bottom: 1px solid #f0ede6; font-size: 14px; color: #4a5568; text-align: center;">
-          × ${item.quantity || 1}
-        </td>
-        <td style="padding: 10px 0; border-bottom: 1px solid #f0ede6; font-size: 14px; color: #1b3b22; text-align: right; font-weight: 600;">
-          ₹${Number(item.price || 0).toFixed(2)}
-        </td>
-      </tr>`
-    )
-    .join("");
-
-  const emailHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Order Confirmed - Leaf & Kernel</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #faf8f5; margin: 0; padding: 24px; color: #2d3748;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2dcd2;">
-    <tr>
-      <td style="background-color: #1b3b22; padding: 28px; text-align: center;">
-        <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px;">LEAF & KERNEL</h1>
-        <p style="color: #d4af37; margin: 4px 0 0 0; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase;">UVEDIQ · Plant-Powered Ayurvedic Superfoods</p>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding: 32px 28px 20px 28px;">
-        <div style="background-color: #f4f8f4; border-left: 4px solid #1b3b22; padding: 16px 20px; border-radius: 4px; margin-bottom: 24px;">
-          <p style="margin: 0; font-size: 16px; color: #1b3b22; font-weight: 600;">✓ Payment Verified &amp; Order Confirmed</p>
-          <p style="margin: 4px 0 0 0; font-size: 13px; color: #4a5568;">Order ID: <strong>#${shortOrderId}</strong> · Payment ID: ${paymentId}</p>
-        </div>
-        <p style="font-size: 15px; line-height: 1.6; margin: 0 0 16px 0;">Dear ${customerName},</p>
-        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 24px 0; color: #4a5568;">
-          Thank you for choosing Leaf &amp; Kernel! We have received your payment, and your authentic Ayurvedic superfoods are now being prepared for doorstep dispatch.
-        </p>
-        <h3 style="font-size: 15px; margin: 0 0 12px 0; color: #1b3b22; border-bottom: 2px solid #1b3b22; padding-bottom: 6px;">Order Summary</h3>
-        <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
-          ${itemsHtml}
-          <tr>
-            <td colspan="2" style="padding-top: 12px; font-size: 13px; color: #718096; text-align: right;">Subtotal:</td>
-            <td style="padding-top: 12px; font-size: 13px; color: #2d3748; text-align: right; font-weight: 500;">₹${Number(subtotal).toFixed(2)}</td>
-          </tr>
-          ${
-            discount > 0
-              ? `<tr>
-                  <td colspan="2" style="padding-top: 4px; font-size: 13px; color: #38a169; text-align: right;">Discount:</td>
-                  <td style="padding-top: 4px; font-size: 13px; color: #38a169; text-align: right; font-weight: 500;">-₹${Number(discount).toFixed(2)}</td>
-                </tr>`
-              : ""
-          }
-          <tr>
-            <td colspan="2" style="padding-top: 4px; font-size: 13px; color: #718096; text-align: right;">Shipping:</td>
-            <td style="padding-top: 4px; font-size: 13px; color: #2d3748; text-align: right; font-weight: 500;">${shipping === 0 ? "FREE" : "₹" + Number(shipping).toFixed(2)}</td>
-          </tr>
-          <tr>
-            <td colspan="2" style="padding-top: 8px; font-size: 16px; color: #1b3b22; text-align: right; font-weight: 700;">Total Paid:</td>
-            <td style="padding-top: 8px; font-size: 16px; color: #1b3b22; text-align: right; font-weight: 700;">₹${Number(total).toFixed(2)}</td>
-          </tr>
-        </table>
-        <div style="background-color: #faf8f5; border: 1px solid #e2dcd2; border-radius: 8px; padding: 16px; margin-bottom: 28px;">
-          <p style="margin: 0 0 6px 0; font-size: 13px; font-weight: 600; color: #1b3b22; text-transform: uppercase; letter-spacing: 0.5px;">Shipping Address</p>
-          <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #4a5568;">
-            ${addressSnapshot?.street || ""}<br>
-            ${addressSnapshot?.city || ""}, ${addressSnapshot?.state || ""} - ${addressSnapshot?.pincode || ""}<br>
-            Phone: ${addressSnapshot?.phone || "—"}
-          </p>
-        </div>
-        <div style="text-align: center; margin: 32px 0 20px 0;">
-          <a href="${trackingUrl}" style="background-color: #1b3b22; color: #ffffff; text-decoration: none; padding: 13px 28px; border-radius: 6px; font-size: 14px; font-weight: 600; display: inline-block;">
-            Track Your Shipment Online →
-          </a>
-        </div>
-      </td>
-    </tr>
-    <tr>
-      <td style="background-color: #f7f5f0; padding: 24px; border-top: 1px solid #e2dcd2; text-align: center; font-size: 11px; color: #718096; line-height: 1.6;">
-        <p style="margin: 0 0 4px 0;"><strong>LEAF AND KERNEL SUPERFOODS COMPANY</strong> (Brand: UVEDIQ)</p>
-        <p style="margin: 0 0 4px 0;">Shop No. 4, Ground Floor, F-8/25, Sector 15, Rohini, New Delhi – 110089, India</p>
-        <p style="margin: 0 0 8px 0;">GSTIN: 07AANFL1400G1ZO · FSSAI: 13326998000385</p>
-        <p style="margin: 0;">Need assistance? Contact us at <a href="mailto:customercare@leafandkernel.com" style="color: #1b3b22;">customercare@leafandkernel.com</a> or +91 8796745590</p>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
-
-  const resendApiKey = Deno.env.get("RESEND_API_KEY");
-  const sendgridApiKey = Deno.env.get("SENDGRID_API_KEY");
-
-  if (resendApiKey) {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${resendApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "Leaf & Kernel Orders <orders@leafandkernel.com>",
-        to: [recipientEmail],
-        subject: `Order Confirmed! Your UVEDIQ Order #${shortOrderId}`,
-        html: emailHtml,
-      }),
-    });
-    return res.ok;
-  }
-
-  if (sendgridApiKey) {
-    const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${sendgridApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: [{ email: recipientEmail }] }],
-        from: { email: "orders@leafandkernel.com", name: "Leaf & Kernel" },
-        subject: `Order Confirmed! Your UVEDIQ Order #${shortOrderId}`,
-        content: [{ type: "text/html", value: emailHtml }],
-      }),
-    });
-    return res.ok;
-  }
-
-  console.log(`[ORDER EMAIL] Generated order confirmation email for Order #${shortOrderId} to ${recipientEmail}`);
-  return true;
-}
+import {
+  processOrderEmailNotifications,
+  sendOrderLifecycleNotification,
+  notifyAdminStaffInApp,
+} from "../_shared/order-notifications.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") {
@@ -187,7 +34,6 @@ serve(async (req) => {
 
     const rawBody = await req.text();
 
-    // Verify HMAC-SHA256 signature
     const encoder = new TextEncoder();
     const key = await crypto.subtle.importKey(
       "raw",
@@ -226,15 +72,15 @@ serve(async (req) => {
       const rzpOrderId = paymentEntity?.order_id || orderEntity?.id;
       const dbOrderId = paymentEntity?.notes?.order_id || orderEntity?.receipt || orderEntity?.notes?.order_id;
 
-      // Locate order by internal ID or Razorpay Order ID
-      let orderQuery = supabase.from("orders").select("id, status, user_id, loyalty_points_redeemed, coupon_id, total, subtotal, shipping, discount, address_snapshot");
+      let orderQuery = supabase
+        .from("orders")
+        .select("id, status, user_id, stripe_session_id, loyalty_points_redeemed, coupon_id, total, subtotal, shipping, discount, address_snapshot");
 
       if (dbOrderId) {
         orderQuery = orderQuery.eq("id", dbOrderId);
       } else if (rzpOrderId) {
         orderQuery = orderQuery.eq("stripe_session_id", rzpOrderId);
       } else {
-        console.warn("[WEBHOOK] Unable to resolve order identifier from webhook payload.");
         return new Response(JSON.stringify({ received: true, processed: false, reason: "No order identifier found" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -244,29 +90,59 @@ serve(async (req) => {
       const { data: existingOrder, error: orderLookupErr } = await orderQuery.maybeSingle();
 
       if (orderLookupErr || !existingOrder) {
-        console.warn("[WEBHOOK] Order not found for identifier:", dbOrderId || rzpOrderId);
         return new Response(JSON.stringify({ received: true, processed: false, reason: "Order not found" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
 
-      // If already confirmed or delivered, return idempotently
-      if (existingOrder.status === "confirmed" || existingOrder.status === "delivered" || existingOrder.status === "shipped") {
-        console.log(`[WEBHOOK] Order ${existingOrder.id} is already ${existingOrder.status}. Skipping.`);
-        return new Response(JSON.stringify({ received: true, processed: true, message: "Order already confirmed" }), {
+      if (["confirmed", "shipped", "delivered"].includes(existingOrder.status)) {
+        let emailResults = null;
+        try {
+          const recipientEmail = (existingOrder.address_snapshot as any)?.email || paymentEntity?.email;
+          emailResults = await processOrderEmailNotifications({
+            orderId: existingOrder.id,
+            recipientEmail,
+            paymentId: rzpPaymentId || "Verified",
+            supabase,
+          });
+        } catch (emailErr) {
+          console.warn("[WEBHOOK] Notification idempotency check encountered error:", emailErr);
+        }
+        return new Response(JSON.stringify({
+          received: true,
+          processed: true,
+          message: "Order already confirmed",
+          email_results: emailResults,
+        }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
 
-      // Mark order as confirmed
-      await supabase.from("orders").update({
-        status: "confirmed",
-        stripe_session_id: rzpPaymentId || rzpOrderId,
-      }).eq("id", existingOrder.id);
+      const { error: confirmErr } = await supabase
+        .from("orders")
+        .update({
+          status: "confirmed",
+          stripe_session_id: rzpPaymentId || rzpOrderId,
+        })
+        .eq("id", existingOrder.id);
 
-      // Record coupon usage if applicable
+      if (confirmErr) {
+        console.error("[WEBHOOK] Order confirmation update failed:", confirmErr.message);
+        await notifyAdminStaffInApp({
+          supabase,
+          orderId: existingOrder.id,
+          type: "admin_alert",
+          title: `⚠️ Webhook Order Conflict (#${existingOrder.id.slice(0, 8).toUpperCase()})`,
+          message: `Razorpay webhook captured payment ${rzpPaymentId || ""}, but confirmation failed: ${confirmErr.message}`,
+        });
+        return new Response(JSON.stringify({ received: true, processed: false, error: confirmErr.message }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
       if (existingOrder.coupon_id) {
         try {
           await supabase.rpc("record_coupon_redemption", {
@@ -278,45 +154,69 @@ serve(async (req) => {
         }
       }
 
-      // Clear cart for the user
       if (existingOrder.user_id) {
-        await supabase.from("cart_items").delete().eq("user_id", existingOrder.user_id);
+        await Promise.all([
+          supabase.from("cart_items").delete().eq("user_id", existingOrder.user_id),
+          supabase.from("cart_bundles" as any).delete().eq("user_id", existingOrder.user_id),
+        ]);
 
-        // Send in-app notification
-        await supabase.from("notifications").insert({
-          user_id: existingOrder.user_id,
-          type: "order",
-          title: "🎉 Order Confirmed!",
-          message: `Your payment was verified. Order #${existingOrder.id.slice(0, 8).toUpperCase()} is now confirmed!`,
-          link: `/track/${existingOrder.id}`,
-          metadata: {
-            order_id: existingOrder.id,
-            payment_id: rzpPaymentId,
-          },
-        });
+        const { data: existingCustNotif } = await supabase
+          .from("notifications")
+          .select("id")
+          .eq("user_id", existingOrder.user_id)
+          .eq("type", "order")
+          .contains("metadata", { order_id: existingOrder.id })
+          .maybeSingle();
+
+        if (!existingCustNotif) {
+          await supabase.from("notifications").insert({
+            user_id: existingOrder.user_id,
+            type: "order",
+            title: "🎉 Order Confirmed!",
+            message: `Your payment was verified. Order #${existingOrder.id.slice(0, 8).toUpperCase()} is now confirmed!`,
+            link: `/track/${existingOrder.id}`,
+            metadata: { order_id: existingOrder.id, payment_id: rzpPaymentId },
+          });
+        }
       }
 
-      // Dispatch Order Confirmation Email
+      await notifyAdminStaffInApp({
+        supabase,
+        orderId: existingOrder.id,
+        type: "admin_order",
+        title: `🛒 New Order #${existingOrder.id.slice(0, 8).toUpperCase()}`,
+        message: `Paid ₹${Number(existingOrder.total).toFixed(0)} via Razorpay webhook.`,
+      });
+
+      let emailResults = null;
       try {
-        const recipientEmail = (existingOrder.address_snapshot as any)?.email;
-        if (recipientEmail) {
-          await dispatchOrderConfirmationEmail({
-            orderId: existingOrder.id,
-            recipientEmail,
-            total: existingOrder.total,
-            subtotal: existingOrder.subtotal,
-            shipping: existingOrder.shipping || 0,
-            discount: existingOrder.discount || 0,
-            addressSnapshot: existingOrder.address_snapshot,
-            paymentId: rzpPaymentId || "Verified",
+        const recipientEmail = (existingOrder.address_snapshot as any)?.email || paymentEntity?.email;
+        emailResults = await processOrderEmailNotifications({
+          orderId: existingOrder.id,
+          recipientEmail,
+          paymentId: rzpPaymentId || "Verified",
+          supabase,
+        });
+
+        if (emailResults?.customer?.status === "failed" || emailResults?.admin?.status === "failed") {
+          await notifyAdminStaffInApp({
             supabase,
+            orderId: existingOrder.id,
+            type: "email_failure",
+            title: `✉️ Email Delivery Failed (#${existingOrder.id.slice(0, 8).toUpperCase()})`,
+            message: emailResults.customer?.error || emailResults.admin?.error || "Check email configuration in Admin Orders.",
           });
         }
       } catch (emailErr) {
-        console.warn("[WEBHOOK] Email dispatch failed:", emailErr);
+        console.error("[WEBHOOK] Email dispatch failed:", emailErr);
       }
 
-      return new Response(JSON.stringify({ received: true, processed: true, order_id: existingOrder.id }), {
+      return new Response(JSON.stringify({
+        received: true,
+        processed: true,
+        order_id: existingOrder.id,
+        email_results: emailResults,
+      }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -336,10 +236,14 @@ serve(async (req) => {
 
       const { data: existingOrder } = await orderQuery.maybeSingle();
       if (existingOrder && existingOrder.status === "pending") {
-        await supabase.from("orders").update({ status: "cancelled" }).eq("id", existingOrder.id);
+        const { error: cancelErr } = await supabase
+          .from("orders")
+          .update({ status: "cancelled" })
+          .eq("id", existingOrder.id);
 
-        // Refund redeemed loyalty points
-        if (existingOrder.loyalty_points_redeemed && existingOrder.loyalty_points_redeemed > 0) {
+        if (cancelErr) {
+          console.error("[WEBHOOK] Failed marking failed order cancelled:", cancelErr.message);
+        } else if (existingOrder.loyalty_points_redeemed && existingOrder.loyalty_points_redeemed > 0 && existingOrder.user_id) {
           await supabase.from("loyalty_points").insert({
             user_id: existingOrder.user_id,
             points: existingOrder.loyalty_points_redeemed,
@@ -362,7 +266,7 @@ serve(async (req) => {
       const dbOrderId = paymentEntity?.notes?.order_id;
       const rzpPaymentId = refundEntity?.payment_id || paymentEntity?.id;
 
-      let orderQuery = supabase.from("orders").select("id, status");
+      let orderQuery = supabase.from("orders").select("id, status, user_id, total, address_snapshot");
       if (dbOrderId) {
         orderQuery = orderQuery.eq("id", dbOrderId);
       } else if (rzpPaymentId) {
@@ -371,7 +275,39 @@ serve(async (req) => {
 
       const { data: existingOrder } = await orderQuery.maybeSingle();
       if (existingOrder) {
-        await supabase.from("orders").update({ status: "refunded" }).eq("id", existingOrder.id);
+        const { error: refundErr } = await supabase
+          .from("orders")
+          .update({ status: "refunded" })
+          .eq("id", existingOrder.id);
+
+        if (refundErr) {
+          console.error("[WEBHOOK] Refund status update failed:", refundErr.message);
+          return new Response(JSON.stringify({ received: true, processed: false, error: refundErr.message }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        const refundAmountInr = refundEntity?.amount ? Number(refundEntity.amount) / 100 : Number(existingOrder.total);
+
+        if (existingOrder.user_id) {
+          await supabase.from("notifications").insert({
+            user_id: existingOrder.user_id,
+            type: "order",
+            title: "💳 Refund Processed",
+            message: `Refund of ₹${refundAmountInr.toFixed(2)} for order #${existingOrder.id.slice(0, 8).toUpperCase()} has been processed.`,
+            link: `/track/${existingOrder.id}`,
+            metadata: { order_id: existingOrder.id, refund_amount: refundAmountInr },
+          });
+        }
+
+        await sendOrderLifecycleNotification({
+          orderId: existingOrder.id,
+          eventType: "customer_refund",
+          recipientEmail: (existingOrder.address_snapshot as any)?.email || paymentEntity?.email,
+          refundAmount: refundAmountInr,
+          supabase,
+        });
       }
 
       return new Response(JSON.stringify({ received: true, processed: true, status: "refunded" }), {
@@ -392,4 +328,3 @@ serve(async (req) => {
     });
   }
 });
-

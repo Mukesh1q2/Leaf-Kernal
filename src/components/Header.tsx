@@ -42,8 +42,8 @@ const Header = () => {
 
   // Load dynamic nav data respecting sort_order
   useEffect(() => {
-    supabase.from("categories").select("slug,name").order("sort_order").then(({ data }) => setCategories(data || []));
-    supabase.from("health_concerns").select("slug,name").order("sort_order").then(({ data }) => setConcerns(data || []));
+    supabase.from("categories").select("slug,name").eq("is_active", true).order("sort_order").then(({ data }) => setCategories(data || []));
+    supabase.from("health_concerns").select("slug,name").eq("is_active", true).order("sort_order").then(({ data }) => setConcerns(data || []));
   }, []);
 
   const navLinks = [
@@ -83,17 +83,49 @@ const Header = () => {
             />
           </Link>
 
-          <nav className="hidden lg:flex items-center gap-1">
+          <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1">
             {navLinks.map((link) => (
-              <div key={link.label} className="relative group" onMouseEnter={() => link.children && setOpenDropdown(link.label)} onMouseLeave={() => setOpenDropdown(null)}>
-                <Link to={link.href} className="px-3 py-2 text-sm font-medium text-foreground hover:text-secondary transition-colors flex items-center gap-1">
+              <div
+                key={link.label}
+                className="relative group flex items-center"
+                onMouseEnter={() => link.children && setOpenDropdown(link.label)}
+                onMouseLeave={() => setOpenDropdown(null)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setOpenDropdown(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setOpenDropdown(null);
+                }}
+              >
+                <Link
+                  to={link.href}
+                  className="px-2.5 py-2 text-sm font-medium text-foreground hover:text-secondary transition-colors flex items-center gap-1"
+                >
                   {link.label}
-                  {link.children && <ChevronDown size={14} className="opacity-60" />}
                 </Link>
+                {link.children && (
+                  <button
+                    type="button"
+                    aria-label={`Toggle ${link.label} submenu`}
+                    aria-expanded={openDropdown === link.label}
+                    aria-haspopup="true"
+                    onClick={() => setOpenDropdown((cur) => (cur === link.label ? null : link.label))}
+                    className="p-1 text-foreground/70 hover:text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                  >
+                    <ChevronDown size={14} />
+                  </button>
+                )}
                 {link.children && openDropdown === link.label && (
-                  <div className="absolute top-full left-0 bg-background border border-border rounded-lg shadow-lg py-2 min-w-[200px] animate-fade-in-up">
+                  <div className="absolute top-full left-0 bg-background border border-border rounded-lg shadow-lg py-2 min-w-[200px] animate-fade-in-up z-50">
                     {link.children.map((child) => (
-                      <Link key={child.label} to={child.href} className="block px-4 py-2 text-sm text-foreground hover:bg-muted hover:text-secondary transition-colors">
+                      <Link
+                        key={child.label}
+                        to={child.href}
+                        onClick={() => setOpenDropdown(null)}
+                        className="block px-4 py-2 text-sm text-foreground hover:bg-muted hover:text-secondary transition-colors"
+                      >
                         {child.label}
                       </Link>
                     ))}
@@ -104,32 +136,37 @@ const Header = () => {
           </nav>
 
           <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
-            <button onClick={() => setSearchOpen(true)} className="rounded-full p-2.5 text-foreground transition-colors hover:bg-muted hover:text-secondary" aria-label="Search products">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted hover:text-secondary"
+              aria-label="Search products"
+            >
               <Search size={20} />
             </button>
             <div className="hidden lg:block"><NotificationBell /></div>
             {user && loyaltyBalance > 0 && (
-              <Link to="/loyalty" className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-full bg-secondary/10 hover:bg-secondary/20 transition-colors text-xs font-semibold text-secondary" title="Loyalty points">
+              <Link to="/loyalty" className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-secondary/10 hover:bg-secondary/20 transition-colors text-xs font-semibold text-secondary" title="Loyalty points">
                 <Sparkles size={12} />
                 {loyaltyBalance}
               </Link>
             )}
             {isAdmin && (
-              <Link to="/admin" className="hidden p-2 text-secondary transition-colors hover:text-primary lg:block" aria-label="Admin" title="Admin Dashboard">
+              <Link to="/admin" className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-secondary transition-colors hover:text-primary lg:flex" aria-label="Admin" title="Admin Dashboard">
                 <Shield size={20} />
               </Link>
             )}
-            <Link to="/wishlist" className="relative hidden p-2 text-foreground transition-colors hover:text-secondary lg:block" aria-label="Wishlist">
+            <Link to="/wishlist" className="relative hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex" aria-label="Wishlist">
               <Heart size={20} />
               {wishlistCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{wishlistCount}</span>
+                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{wishlistCount}</span>
               )}
             </Link>
-            <Link to={user ? "/account" : "/auth"} className="hidden p-2 text-foreground transition-colors hover:text-secondary lg:block" aria-label="Account"><User size={20} /></Link>
-            <Link to="/cart" className="relative rounded-full p-2.5 text-foreground transition-colors hover:bg-muted hover:text-secondary" aria-label={`Cart${itemCount ? `, ${itemCount} items` : ""}`}>
+            <Link to={user ? "/account" : "/auth"} className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex" aria-label="Account"><User size={20} /></Link>
+            <Link to="/cart" className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted hover:text-secondary" aria-label={`Cart${itemCount ? `, ${itemCount} items` : ""}`}>
               <ShoppingBag size={20} />
               {itemCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{itemCount}</span>
+                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{itemCount}</span>
               )}
             </Link>
           </div>

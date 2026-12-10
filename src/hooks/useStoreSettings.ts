@@ -17,6 +17,7 @@ export interface StoreSettings {
   free_shipping_threshold: number;
   cod_enabled: boolean;
   cod_fee: number;
+  maintenance_mode: boolean;
   seo_title_template: string;
   seo_default_description: string;
   hero_headline: string;
@@ -46,6 +47,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   free_shipping_threshold: 999,
   cod_enabled: true,
   cod_fee: 49,
+  maintenance_mode: false,
   seo_title_template: "{page} | Leaf & Kernel",
   seo_default_description: "Shop pure, plant-powered Ayurvedic superfoods, Ashwagandha capsules, Moringa, Wheatgrass & Jumbo Makhana. Free shipping on orders above ₹999.",
   hero_headline: "Plant-powered superfoods for modern life",
@@ -76,6 +78,7 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
     free_shipping_threshold: map.free_shipping_threshold ? Number(map.free_shipping_threshold) : DEFAULT_STORE_SETTINGS.free_shipping_threshold,
     cod_enabled: map.cod_enabled !== undefined ? map.cod_enabled === "true" : DEFAULT_STORE_SETTINGS.cod_enabled,
     cod_fee: map.cod_fee ? Number(map.cod_fee) : DEFAULT_STORE_SETTINGS.cod_fee,
+    maintenance_mode: map.maintenance_mode === "true",
     seo_title_template: map.seo_title_template || DEFAULT_STORE_SETTINGS.seo_title_template,
     seo_default_description: map.seo_default_description || DEFAULT_STORE_SETTINGS.seo_default_description,
     hero_headline: map.hero_headline || DEFAULT_STORE_SETTINGS.hero_headline,

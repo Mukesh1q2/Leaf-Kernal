@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 import { Plus, Pencil, Trash2, Copy, Eye, EyeOff, Calendar, Target, Sparkles } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
@@ -64,6 +65,7 @@ const AdminCoupons = () => {
   const [editId, setEditId] = useState<string | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<CouponFormData>(emptyForm);
   const { toast } = useToast();
 
@@ -105,15 +107,15 @@ const AdminCoupons = () => {
       min_order_value: c.min_order_value != null ? String(c.min_order_value) : "",
       max_uses: c.max_uses != null ? String(c.max_uses) : "",
       per_customer_limit: String(c.per_customer_limit || 1),
-      valid_from: c.valid_from ? c.valid_from.slice(0, 16) : "",
-      valid_to: c.valid_to ? c.valid_to.slice(0, 16) : "",
+      valid_from: toDateTimeLocalInput(c.valid_from),
+      valid_to: toDateTimeLocalInput(c.valid_to),
       is_active: c.is_active ?? true,
       first_order_only: c.first_order_only ?? false,
       show_on_storefront: c.show_on_storefront ?? false,
       display_title: c.display_title || "",
       display_message: c.display_message || "",
-      display_from: c.display_from ? c.display_from.slice(0, 16) : "",
-      display_to: c.display_to ? c.display_to.slice(0, 16) : "",
+      display_from: toDateTimeLocalInput(c.display_from),
+      display_to: toDateTimeLocalInput(c.display_to),
       applicable_to: (c.applicable_to as any) || "all",
       applicable_ids: Array.isArray(c.applicable_ids) ? c.applicable_ids : [],
     });
@@ -126,29 +128,37 @@ const AdminCoupons = () => {
       return;
     }
 
-    // Schedule validations
-    if (form.valid_from && form.valid_to) {
-      if (new Date(form.valid_to) <= new Date(form.valid_from)) {
-        toast({
-          title: "Schedule Error",
-          description: "Coupon validity end date must be after validity start date.",
-          variant: "destructive",
-        });
-        return;
-      }
+    const discountVal = parseFloat(form.discount_value) || 0;
+    if (form.discount_type !== "free_shipping" && discountVal <= 0) {
+      toast({ title: "Validation Error", description: "Discount value must be greater than 0.", variant: "destructive" });
+      return;
+    }
+    if (form.discount_type === "percentage" && discountVal > 100) {
+      toast({ title: "Validation Error", description: "Percentage discount cannot exceed 100%.", variant: "destructive" });
+      return;
     }
 
-    if (form.show_on_storefront) {
-      if (form.display_from && form.display_to) {
-        if (new Date(form.display_to) <= new Date(form.display_from)) {
-          toast({
-            title: "Schedule Error",
-            description: "Storefront display end time must be after display start time.",
-            variant: "destructive",
-          });
-          return;
-        }
-      }
+    const validFromIso = fromDateTimeLocalInput(form.valid_from) || new Date().toISOString();
+    const validToIso = fromDateTimeLocalInput(form.valid_to);
+    const displayFromIso = fromDateTimeLocalInput(form.display_from);
+    const displayToIso = fromDateTimeLocalInput(form.display_to);
+
+    if (form.valid_from && validToIso && new Date(validToIso) <= new Date(validFromIso)) {
+      toast({
+        title: "Schedule Error",
+        description: "Coupon validity end date must be after validity start date.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (form.show_on_storefront && displayFromIso && displayToIso && new Date(displayToIso) <= new Date(displayFromIso)) {
+      toast({
+        title: "Schedule Error",
+        description: "Storefront display end time must be after display start time.",
+        variant: "destructive",
+      });
+      return;
     }
 
     if (form.applicable_to !== "all" && form.applicable_ids.length === 0) {
@@ -168,36 +178,42 @@ const AdminCoupons = () => {
       min_order_value: form.min_order_value ? parseFloat(form.min_order_value) : 0,
       max_uses: form.max_uses ? parseInt(form.max_uses, 10) : null,
       per_customer_limit: parseInt(form.per_customer_limit, 10) || 1,
-      valid_from: form.valid_from ? new Date(form.valid_from).toISOString() : new Date().toISOString(),
-      valid_to: form.valid_to ? new Date(form.valid_to).toISOString() : null,
+      valid_from: validFromIso,
+      valid_to: validToIso,
       is_active: form.is_active,
       first_order_only: form.first_order_only,
       show_on_storefront: form.show_on_storefront,
       display_title: form.display_title.trim() || null,
       display_message: form.display_message.trim() || null,
-      display_from: form.display_from ? new Date(form.display_from).toISOString() : null,
-      display_to: form.display_to ? new Date(form.display_to).toISOString() : null,
+      display_from: displayFromIso,
+      display_to: displayToIso,
       applicable_to: form.applicable_to,
       applicable_ids: form.applicable_to === "all" ? [] : form.applicable_ids,
     };
 
-    if (editId) {
-      const { error } = await supabase.from("coupons").update(payload).eq("id", editId);
-      if (error) {
-        toast({ title: "Error updating coupon", description: error.message, variant: "destructive" });
-        return;
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (editId) {
+        const { error } = await supabase.from("coupons").update(payload).eq("id", editId);
+        if (error) {
+          toast({ title: "Error updating coupon", description: error.message, variant: "destructive" });
+          return;
+        }
+        toast({ title: "Coupon updated" });
+      } else {
+        const { error } = await supabase.from("coupons").insert(payload);
+        if (error) {
+          toast({ title: "Error creating coupon", description: error.message, variant: "destructive" });
+          return;
+        }
+        toast({ title: "Coupon created" });
       }
-      toast({ title: "Coupon updated" });
-    } else {
-      const { error } = await supabase.from("coupons").insert(payload);
-      if (error) {
-        toast({ title: "Error creating coupon", description: error.message, variant: "destructive" });
-        return;
-      }
-      toast({ title: "Coupon created" });
+      setDialogOpen(false);
+      fetchCoupons();
+    } finally {
+      setSaving(false);
     }
-    setDialogOpen(false);
-    fetchCoupons();
   };
 
   const confirmDeleteCoupon = async () => {
@@ -661,8 +677,8 @@ const AdminCoupons = () => {
               </div>
             </div>
 
-            <Button onClick={save} className="w-full text-base py-5">
-              {editId ? "Update Coupon & Promotion" : "Create Coupon & Promotion"}
+            <Button onClick={save} disabled={saving} className="w-full text-base py-5">
+              {saving ? "Saving..." : editId ? "Update Coupon & Promotion" : "Create Coupon & Promotion"}
             </Button>
           </div>
         </DialogContent>

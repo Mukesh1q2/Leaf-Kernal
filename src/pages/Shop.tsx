@@ -69,14 +69,23 @@ const Shop = () => {
     if (category) setSelectedCategory(category);
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!showFilters) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowFilters(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showFilters]);
+
   const fetchData = useCallback(async () => {
     setLoading(true);
     setFetchError(null);
     try {
       const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: cons, error: hErr }, { data: bannerData, error: bErr }, activePromos] = await Promise.all([
         supabase.from("products").select("*").eq("is_active", true),
-        supabase.from("categories").select("*").order("sort_order"),
-        supabase.from("health_concerns").select("*").order("sort_order"),
+        supabase.from("categories").select("*").eq("is_active", true).order("sort_order"),
+        supabase.from("health_concerns").select("*").eq("is_active", true).order("sort_order"),
         supabase.from("banners").select("*").eq("position", "promo").eq("is_active", true).order("sort_order"),
         fetchStorefrontPromotions(),
       ]);
@@ -197,11 +206,11 @@ const Shop = () => {
           )}
 
           <div className="flex items-center justify-between mb-6">
-            <button onClick={() => setShowFilters(true)} className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground md:hidden">
+            <button type="button" onClick={() => setShowFilters(true)} className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground md:hidden">
               <Filter size={16} /> Filters
             </button>
             <p className="hidden text-sm text-muted-foreground md:block">{filtered.length} products</p>
-            <select value={sortBy} onChange={e => setSortBy(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-2 text-sm text-foreground md:flex-none md:px-3">
+            <select aria-label="Sort products" value={sortBy} onChange={e => setSortBy(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-2 text-sm text-foreground md:flex-none md:px-3">
               <option value="featured">Featured</option>
               <option value="price-low">Price: Low to High</option>
               <option value="price-high">Price: High to Low</option>
@@ -251,9 +260,9 @@ const Shop = () => {
                 <div>
                   <h4 className="font-heading font-semibold text-sm mb-3">Price Range</h4>
                   <div className="flex gap-2 items-center">
-                    <input type="number" value={priceRange[0]} onChange={(e) => setPriceRange([Number(e.target.value), priceRange[1]])} className="w-20 text-sm border border-border rounded px-2 py-1 bg-background" placeholder="Min" />
+                    <input type="number" aria-label="Minimum price" value={priceRange[0]} onChange={(e) => setPriceRange([Number(e.target.value), priceRange[1]])} className="w-20 text-sm border border-border rounded px-2 py-1 bg-background" placeholder="Min" />
                     <span className="text-muted-foreground">–</span>
-                    <input type="number" value={priceRange[1]} onChange={(e) => setPriceRange([priceRange[0], Number(e.target.value)])} className="w-20 text-sm border border-border rounded px-2 py-1 bg-background" placeholder="Max" />
+                    <input type="number" aria-label="Maximum price" value={priceRange[1]} onChange={(e) => setPriceRange([priceRange[0], Number(e.target.value)])} className="w-20 text-sm border border-border rounded px-2 py-1 bg-background" placeholder="Max" />
                   </div>
                 </div>
 
@@ -302,26 +311,30 @@ const Shop = () => {
                       transition={{ delay: i * 0.05 }}
                       className="group bg-background rounded-xl border border-border overflow-hidden hover:shadow-xl transition-all duration-300"
                     >
-                      <Link to={`/product/${product.slug}`}>
-                        <div className="relative aspect-square bg-cream-dark overflow-hidden">
+                      <div className="relative aspect-square bg-cream-dark overflow-hidden">
+                        <Link to={`/product/${product.slug}`} className="block w-full h-full">
                           <ProductImage
                             src={product.image_url}
                             slug={product.slug}
                             name={product.name}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                           />
-                          {product.badge && (
-                            <span className="absolute top-3 left-3 bg-secondary text-secondary-foreground text-xs font-bold px-2.5 py-1 rounded-full">{product.badge}</span>
-                          )}
-                          <button
-                            onClick={(e) => { e.preventDefault(); toggleWishlist(product.id); }}
-                            className="absolute top-3 right-3 w-8 h-8 rounded-full bg-background/80 backdrop-blur-sm flex items-center justify-center hover:bg-background transition-colors"
-                            aria-label="Toggle wishlist"
-                          >
-                            <Heart size={16} className={isInWishlist(product.id) ? "fill-destructive text-destructive" : "text-foreground"} />
-                          </button>
-                        </div>
-                      </Link>
+                        </Link>
+                        {product.badge && (
+                          <span className="absolute top-3 left-3 bg-secondary text-secondary-foreground text-xs font-bold px-2.5 py-1 rounded-full pointer-events-none">{product.badge}</span>
+                        )}
+                        {product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0 && (
+                          <span className="absolute bottom-3 left-3 bg-destructive text-destructive-foreground text-[11px] font-bold px-2 py-0.5 rounded-full pointer-events-none">Out of Stock</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleWishlist(product.id)}
+                          className="absolute top-3 right-3 w-11 h-11 md:w-9 md:h-9 rounded-full bg-background/85 backdrop-blur-sm flex items-center justify-center hover:bg-background transition-colors"
+                          aria-label={isInWishlist(product.id) ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
+                        >
+                          <Heart size={16} className={isInWishlist(product.id) ? "fill-destructive text-destructive" : "text-foreground"} />
+                        </button>
+                      </div>
                       <div className="p-3 md:p-4">
                         <Link to={`/product/${product.slug}`}>
                           <h3 className="font-heading font-semibold text-foreground text-sm md:text-base hover:text-secondary transition-colors">{product.name}</h3>
@@ -354,7 +367,17 @@ const Shop = () => {
                             <span className="text-lg font-bold text-foreground">₹{product.price}</span>
                             {product.original_price && <span className="text-sm text-muted-foreground line-through">₹{product.original_price}</span>}
                           </div>
-                          <button onClick={() => addToCart(product.id)} className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-forest-light md:h-9 md:w-9" aria-label="Add to cart">
+                          <button
+                            type="button"
+                            disabled={product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0}
+                            onClick={() => addToCart(product.id)}
+                            className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-forest-light disabled:opacity-40 disabled:cursor-not-allowed md:h-10 md:w-10"
+                            aria-label={
+                              product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0
+                                ? `${product.name} out of stock`
+                                : `Add ${product.name} to cart`
+                            }
+                          >
                             <ShoppingBag size={16} />
                           </button>
                         </div>

@@ -89,12 +89,12 @@ const ReferralProgram = () => {
               <CardHeader><CardTitle className="text-lg">Your Referral Code</CardTitle></CardHeader>
               <CardContent>
                 <div className="flex gap-3">
-                  <Input value={referralCode} readOnly className="font-mono text-lg font-bold text-center tracking-widest" />
-                  <Button onClick={copyCode} variant="secondary">
+                  <Input aria-label="Your referral code" value={referralCode} readOnly className="font-mono text-lg font-bold text-center tracking-widest" />
+                  <Button type="button" aria-label={copied ? "Referral code copied" : "Copy referral code"} onClick={copyCode} variant="secondary">
                     {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground mt-3">Share link: <span className="font-mono">{shareUrl}</span></p>
+                <p className="text-xs text-muted-foreground mt-3 break-all">Share link: <span className="font-mono">{shareUrl}</span></p>
               </CardContent>
             </Card>
 

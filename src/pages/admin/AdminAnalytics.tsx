@@ -142,17 +142,18 @@ const AdminAnalytics = () => {
       return { filteredOrders: orders, dateRangeLabel: "All Time" };
     }
 
+    const toIstDate = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
     const now = new Date();
     let startDate: string | null = null;
 
     if (dateRange === "today") {
-      startDate = now.toISOString().slice(0, 10);
+      startDate = toIstDate(now);
     } else if (dateRange === "7d") {
       const d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      startDate = d.toISOString().slice(0, 10);
+      startDate = toIstDate(d);
     } else if (dateRange === "30d") {
       const d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      startDate = d.toISOString().slice(0, 10);
+      startDate = toIstDate(d);
     }
 
     return {

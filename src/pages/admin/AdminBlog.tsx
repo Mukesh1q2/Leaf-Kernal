@@ -10,11 +10,12 @@ import { Textarea } from "@/components/ui/textarea";
 import RichTextEditor from "@/components/RichTextEditor";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, History, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, History, Loader2, ExternalLink } from "lucide-react";
 import { format } from "date-fns";
 import { saveRevision } from "@/lib/revisions";
 import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 
 const emptyForm = { title: "", slug: "", excerpt: "", content: "", category: "", image_url: "", is_published: false, scheduled_at: "" };
 
@@ -23,6 +24,7 @@ const AdminBlog = () => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [originalPublishedAt, setOriginalPublishedAt] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -44,9 +46,15 @@ const AdminBlog = () => {
 
   useEffect(() => { fetchPosts(); }, []);
 
-  const openNew = () => { setEditId(null); setForm(emptyForm); setDialogOpen(true); };
+  const openNew = () => {
+    setEditId(null);
+    setOriginalPublishedAt(null);
+    setForm(emptyForm);
+    setDialogOpen(true);
+  };
   const openEdit = (p: any) => {
     setEditId(p.id);
+    setOriginalPublishedAt(p.published_at || null);
     setForm({
       title: p.title,
       slug: p.slug,
@@ -55,7 +63,7 @@ const AdminBlog = () => {
       category: p.category || "",
       image_url: p.image_url || "",
       is_published: p.is_published,
-      scheduled_at: p.scheduled_at ? new Date(p.scheduled_at).toISOString().slice(0, 16) : "",
+      scheduled_at: toDateTimeLocalInput(p.scheduled_at),
     });
     setDialogOpen(true);
   };
@@ -71,14 +79,10 @@ const AdminBlog = () => {
       return;
     }
 
-    let scheduledAtIso: string | null = null;
-    if (form.scheduled_at) {
-      const parsedDate = new Date(form.scheduled_at);
-      if (isNaN(parsedDate.getTime())) {
-        toast({ title: "Invalid scheduled date", description: "Please select a valid date/time.", variant: "destructive" });
-        return;
-      }
-      scheduledAtIso = parsedDate.toISOString();
+    const scheduledAtIso = fromDateTimeLocalInput(form.scheduled_at);
+    if (form.scheduled_at && !scheduledAtIso) {
+      toast({ title: "Invalid scheduled date", description: "Please select a valid date/time.", variant: "destructive" });
+      return;
     }
 
     setSaving(true);
@@ -90,7 +94,7 @@ const AdminBlog = () => {
       category: form.category?.trim() || null,
       image_url: form.image_url?.trim() || null,
       is_published: form.is_published,
-      published_at: form.is_published ? new Date().toISOString() : null,
+      published_at: form.is_published ? originalPublishedAt || new Date().toISOString() : null,
       scheduled_at: scheduledAtIso,
     };
 
@@ -183,6 +187,15 @@ const AdminBlog = () => {
                   <TableCell><Switch checked={p.is_published} onCheckedChange={() => togglePublish(p.id, p.is_published)} /></TableCell>
                   <TableCell className="text-sm">{p.created_at ? format(new Date(p.created_at), "MMM dd, yyyy") : "—"}</TableCell>
                   <TableCell className="text-right">
+                    <a
+                      href={`/blog/${p.slug}?preview=true`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Preview blog post"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted text-muted-foreground hover:text-foreground"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
                     <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="icon" onClick={() => promptDeletePost(p)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                   </TableCell>
@@ -233,7 +246,7 @@ const AdminBlog = () => {
             category: payload.category || "",
             image_url: payload.image_url || "",
             is_published: payload.is_published ?? false,
-            scheduled_at: payload.scheduled_at ? new Date(payload.scheduled_at).toISOString().slice(0, 16) : "",
+            scheduled_at: toDateTimeLocalInput(payload.scheduled_at),
           });
           toast({ title: "Restored blog post draft from revision" });
         }}

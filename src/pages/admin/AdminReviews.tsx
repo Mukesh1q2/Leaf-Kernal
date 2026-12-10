@@ -10,18 +10,22 @@ import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 
 const AdminReviews = () => {
   const [reviews, setReviews] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const { toast } = useToast();
 
   const fetchReviews = async () => {
+    setLoading(true);
     const { data, error } = await supabase.from("reviews").select("*, products(name)").order("created_at", { ascending: false });
     if (error) {
       toast({ title: "Failed to load reviews", description: error.message, variant: "destructive" });
+      setLoading(false);
       return;
     }
     setReviews(data || []);
+    setLoading(false);
   };
 
   useEffect(() => { fetchReviews(); }, []);
@@ -68,7 +72,7 @@ const AdminReviews = () => {
         </Select>
       </div>
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -81,7 +85,9 @@ const AdminReviews = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 && (
+              {loading ? (
+                <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Loading reviews...</TableCell></TableRow>
+              ) : filtered.length === 0 && (
                 <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No reviews found</TableCell></TableRow>
               )}
               {filtered.map((r) => (

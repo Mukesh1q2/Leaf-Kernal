@@ -15,8 +15,8 @@ const Footer = () => {
     (async () => {
       try {
         const [{ data: cats }, { data: cons }] = await Promise.all([
-          supabase.from("categories").select("name,slug").order("sort_order").limit(6),
-          supabase.from("health_concerns").select("name,slug").order("sort_order").limit(6),
+          supabase.from("categories").select("name,slug").eq("is_active", true).order("sort_order").limit(6),
+          supabase.from("health_concerns").select("name,slug").eq("is_active", true).order("sort_order").limit(6),
         ]);
 
         if (mounted) {
@@ -83,6 +83,7 @@ const Footer = () => {
     { label: "Track Order", to: "/track" },
     { label: "Shipping Policy", to: "/shipping-policy" },
     { label: "Return & Refund", to: "/return-policy" },
+    { label: "Privacy Policy", to: "/privacy-policy" },
     { label: "Terms & Conditions", to: "/terms-conditions" },
   ];
 
@@ -97,7 +98,7 @@ const Footer = () => {
             <p className="text-sm opacity-80 leading-relaxed mb-3">
               UVEDIQ — plant-powered superfoods rooted in Ayurveda, crafted for modern life by {settings.store_name}.
             </p>
-            <div className="text-xs opacity-70 leading-relaxed mb-6 space-y-1">
+            <div className="text-xs text-primary-foreground/85 leading-relaxed mb-6 space-y-1">
               <p><strong>Reg. Office:</strong> {settings.business_address}</p>
               <p>
                 <strong>GSTIN:</strong> {settings.gstin} · <strong>FSSAI:</strong> {settings.fssai_number}
@@ -124,7 +125,7 @@ const Footer = () => {
             <ul className="space-y-2.5">
               {shopLinks.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.to} className="text-sm opacity-70 hover:opacity-100 transition-opacity">
+                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -133,11 +134,11 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="font-heading text-sm font-semibold mb-4 opacity-90">Health Concerns</h4>
+            <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Health Concerns</h4>
             <ul className="space-y-2.5">
               {healthConcernLinks.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.to} className="text-sm opacity-70 hover:opacity-100 transition-opacity">
+                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -146,11 +147,11 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="font-heading text-sm font-semibold mb-4 opacity-90">Company</h4>
+            <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Company</h4>
             <ul className="space-y-2.5">
               {companyLinks.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.to} className="text-sm opacity-70 hover:opacity-100 transition-opacity">
+                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -159,11 +160,11 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="font-heading text-sm font-semibold mb-4 opacity-90">Customer Support</h4>
+            <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Customer Support</h4>
             <ul className="space-y-2.5">
               {supportLinks.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.to} className="text-sm opacity-70 hover:opacity-100 transition-opacity">
+                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -173,13 +174,13 @@ const Footer = () => {
         </div>
 
         <div className="mt-12 pt-8 border-t border-forest-light flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left">
-          <p className="text-sm opacity-60 whitespace-normal break-words">
+          <p className="text-sm text-primary-foreground/80 whitespace-normal break-words">
             © {new Date().getFullYear()} UVEDIQ · {settings.store_name}. All rights reserved. | Design by{" "}
-            <a href="https://theqbitlabs.com" target="_blank" rel="noopener noreferrer" className="underline hover:opacity-100 transition-opacity whitespace-nowrap">
+            <a href="https://theqbitlabs.com" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary-foreground transition-colors whitespace-nowrap">
               The Qbitlabs
             </a>
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm opacity-60">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-primary-foreground/80">
             <span>FSSAI Lic. #{settings.fssai_number}</span>
             <span>•</span>
             <span>GSTIN: {settings.gstin}</span>

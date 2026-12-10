@@ -126,6 +126,7 @@ const Wishlist = () => {
 
                       <div className="flex gap-2">
                         <Button
+                          disabled={product.stock_quantity !== null && product.stock_quantity !== undefined && product.stock_quantity <= 0}
                           onClick={() => handleMoveToCart(product.id)}
                           className="w-full gap-2 text-sm"
                           size="sm"

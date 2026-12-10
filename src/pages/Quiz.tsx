@@ -28,6 +28,8 @@ const FORMATS = [
   { id: "powders", label: "Powders" },
   { id: "capsules", label: "Capsules" },
   { id: "teas", label: "Teas & Infusions" },
+  { id: "oils-ghee", label: "Oils & Ghee" },
+  { id: "seeds-grains", label: "Seeds & Grains" },
   { id: "any", label: "No preference" },
 ];
 
@@ -46,7 +48,11 @@ const Quiz = () => {
     setLoadingConcerns(true);
     setConcernsError(null);
     try {
-      const { data, error } = await supabase.from("health_concerns").select("slug,name").order("sort_order");
+      const { data, error } = await supabase
+        .from("health_concerns")
+        .select("slug,name")
+        .eq("is_active", true)
+        .order("sort_order");
       if (error) {
         console.error("Failed to load health concerns:", error);
         setConcernsError("Unable to load wellness goals. Please try again.");

@@ -87,8 +87,9 @@ export function validateAndBuildFeed(products: FeedProductInput[]): FeedGenerati
       issues.push("Missing or invalid price (must be greater than 0)");
     }
 
-    // 5. Validate Image Link (Must be absolute HTTP/HTTPS URL)
-    const img = (p.image_url || "").trim();
+    // 5. Validate Image Link (Resolve relative site paths to absolute HTTPS URL)
+    const rawImg = (p.image_url || "").trim();
+    const img = rawImg.startsWith("/") ? `${SITE_URL}${rawImg}` : rawImg;
     if (!img) {
       issues.push("Missing product image URL");
     } else if (!img.startsWith("http://") && !img.startsWith("https://")) {

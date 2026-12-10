@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { MapPin, Check, X, Loader2, Truck, ShieldCheck } from "lucide-react";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 interface PincodeResult {
   available: boolean;
@@ -41,6 +42,7 @@ function getZoneFallback(pincode: string): { state: string; days: number } {
 }
 
 const PincodeChecker = () => {
+  const { settings } = useStoreSettings();
   const [pincode, setPincode] = useState("");
   const [result, setResult] = useState<PincodeResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -206,11 +208,12 @@ const PincodeChecker = () => {
                   <span className="flex items-center gap-1">
                     <Truck className="h-3.5 w-3.5" /> Est. {result.estimated_days}–{Number(result.estimated_days) + 2} business days
                   </span>
-                  {result.cod_available && (
-                    <span className="flex items-center gap-1">
-                      <ShieldCheck className="h-3.5 w-3.5" /> COD & Prepaid Available
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1">
+                    <ShieldCheck className="h-3.5 w-3.5" />{" "}
+                    {settings.cod_enabled && result.cod_available !== false
+                      ? "COD & Prepaid Available"
+                      : "Prepaid Orders Available"}
+                  </span>
                 </div>
               </div>
             </>

@@ -12,15 +12,18 @@ import { format } from "date-fns";
 import {
   fetchBigshipTracking,
   syncBigshipToDelivery,
-  mapBigshipStatus,
   BigshipTrackingResult,
 } from "@/services/bigshipTracking";
-import { RefreshCw, ExternalLink, Truck, Check, AlertCircle } from "lucide-react";
+import { RefreshCw, ExternalLink, Truck, Check, AlertCircle, Search, Loader2 } from "lucide-react";
 
-const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "returned"];
+const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delayed", "delivered", "returned"];
 
 const AdminDeliveries = () => {
   const [orders, setOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<any>({ tracking_id: "", carrier: "", status: "placed", estimated_delivery: "" });
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
@@ -29,10 +32,29 @@ const AdminDeliveries = () => {
   const [previewBigship, setPreviewBigship] = useState<BigshipTrackingResult | null>(null);
 
   const load = async () => {
-    const { data: o } = await supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(200);
-    const { data: d } = await (supabase.from("deliveries" as any) as any).select("*");
+    setLoading(true);
+    let ordersList: any[] = [];
+    const { data: o, error: oErr } = await supabase
+      .from("orders")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (!oErr && o && o.length > 0) {
+      ordersList = o;
+    } else {
+      // Inventory managers use PII-scrubbed fulfillment RPC when direct orders SELECT is restricted
+      const { data: rpcOrders } = await supabase.rpc("get_fulfillment_orders_for_staff" as any, { p_limit: 200 });
+      if (Array.isArray(rpcOrders)) ordersList = rpcOrders;
+    }
+
+    const { data: d, error: dErr } = await (supabase.from("deliveries" as any) as any).select("*");
+    if (dErr) {
+      toast.error(`Could not load delivery records: ${dErr.message}`);
+    }
     const dmap = new Map((d || []).map((x: any) => [x.order_id, x]));
-    setOrders((o || []).map((x: any) => ({ ...x, delivery: dmap.get(x.id) })));
+    setOrders(ordersList.map((x: any) => ({ ...x, delivery: dmap.get(x.id) })));
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -40,20 +62,8 @@ const AdminDeliveries = () => {
 
     const channel = supabase
       .channel("admin-deliveries-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "deliveries" },
-        () => {
-          load();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        () => {
-          load();
-        }
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, () => load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => load())
       .subscribe();
 
     return () => {
@@ -151,38 +161,75 @@ const AdminDeliveries = () => {
   };
 
   const save = async () => {
-    if (!editing) return;
+    if (!editing || saving) return;
 
     if (editing.status === "cancelled" && ["shipped", "out_for_delivery", "delivered"].includes(form.status)) {
       return toast.error("Cannot dispatch or deliver an order that is cancelled.");
     }
 
-    const payload: any = {
-      order_id: editing.id,
-      tracking_id: form.tracking_id || null,
-      carrier: form.carrier || null,
-      status: form.status,
-      estimated_delivery: form.estimated_delivery || null,
-    };
-    if (editing.delivery) {
-      const { error } = await (supabase.from("deliveries" as any) as any).update(payload).eq("id", editing.delivery.id);
-      if (error) return toast.error(error.message);
-    } else {
-      const { error } = await (supabase.from("deliveries" as any) as any).insert(payload);
-      if (error) return toast.error(error.message);
-    }
+    setSaving(true);
+    try {
+      const payload: any = {
+        order_id: editing.id,
+        tracking_id: form.tracking_id.trim() || null,
+        carrier: form.carrier.trim() || null,
+        status: form.status,
+        estimated_delivery: form.estimated_delivery || null,
+      };
+      if (editing.delivery) {
+        const { error } = await (supabase.from("deliveries" as any) as any).update(payload).eq("id", editing.delivery.id);
+        if (error) return toast.error(error.message);
+      } else {
+        const { error } = await (supabase.from("deliveries" as any) as any).insert(payload);
+        if (error) return toast.error(error.message);
+      }
 
-    // Keep orders status synchronized
-    if (form.status === "delivered" && editing.status !== "delivered") {
-      await supabase.from("orders").update({ status: "delivered" }).eq("id", editing.id);
-    } else if (["shipped", "out_for_delivery"].includes(form.status) && editing.status === "confirmed") {
-      await supabase.from("orders").update({ status: "shipped" }).eq("id", editing.id);
-    }
+      // Keep orders status synchronized
+      if (form.status === "delivered" && editing.status !== "delivered") {
+        await supabase.from("orders").update({ status: "delivered" }).eq("id", editing.id);
+      } else if (["shipped", "out_for_delivery"].includes(form.status) && editing.status === "confirmed") {
+        await supabase.from("orders").update({ status: "shipped" }).eq("id", editing.id);
+      }
 
-    toast.success("Delivery updated — customer notified");
-    setEditing(null);
-    load();
+      // Send transactional lifecycle email when shipped or delivered
+      let emailStatusNote = "";
+      if (form.status === "delivered" && editing.delivery?.status !== "delivered") {
+        const { data: mailRes } = await supabase.functions.invoke("send-order-notification", {
+          body: { action: "lifecycle_email", order_id: editing.id, event_type: "customer_delivery_update" },
+        });
+        emailStatusNote = mailRes?.result?.status === "sent" ? " & customer emailed" : "";
+      } else if (form.status === "shipped" && editing.delivery?.status !== "shipped") {
+        const { data: mailRes } = await supabase.functions.invoke("send-order-notification", {
+          body: {
+            action: "lifecycle_email",
+            order_id: editing.id,
+            event_type: "customer_shipping_update",
+            tracking_id: payload.tracking_id,
+            carrier: payload.carrier,
+          },
+        });
+        emailStatusNote = mailRes?.result?.status === "sent" ? " & shipping email sent" : "";
+      }
+
+      toast.success(`Delivery saved${emailStatusNote}`);
+      setEditing(null);
+      load();
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const filteredOrders = orders.filter((o) => {
+    const delivStatus = o.delivery?.status || "placed";
+    if (statusFilter !== "all" && delivStatus !== statusFilter) return false;
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      o.id.toLowerCase().includes(q) ||
+      (o.delivery?.tracking_id || "").toLowerCase().includes(q) ||
+      (o.delivery?.carrier || "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6">
@@ -206,8 +253,33 @@ const AdminDeliveries = () => {
         </Button>
       </div>
 
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by order ID, AWB tracking number, or carrier..."
+            className="pl-9"
+          />
+        </div>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-full sm:w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Stages</SelectItem>
+            {STATUSES.map((s) => (
+              <SelectItem key={s} value={s} className="capitalize">
+                {s.replace(/_/g, " ")}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -221,80 +293,90 @@ const AdminDeliveries = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {orders.map((o) => {
-                const hasAwb = Boolean(o.delivery?.tracking_id);
-                const isSyncing = syncingOrderId === o.id;
-
-                return (
-                  <TableRow key={o.id}>
-                    <TableCell className="font-mono text-xs">{o.id.slice(0, 8)}</TableCell>
-                    <TableCell className="text-xs">{format(new Date(o.created_at), "MMM dd")}</TableCell>
-                    <TableCell className="text-xs">
-                      {hasAwb ? (
-                        <div className="flex items-center gap-1.5 font-mono">
-                          <span>{o.delivery.tracking_id}</span>
-                          <a
-                            href="https://app.bigship.direct/shipment-tracking"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-muted-foreground hover:text-secondary"
-                            title="View on Bigship Portal"
-                          >
-                            <ExternalLink size={12} />
-                          </a>
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground italic">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs">{o.delivery?.carrier || "—"}</TableCell>
-                    <TableCell className="text-xs capitalize">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          o.delivery?.status === "delivered"
-                            ? "bg-emerald-500/10 text-emerald-600"
-                            : o.delivery?.status === "shipped" || o.delivery?.status === "out_for_delivery"
-                            ? "bg-blue-500/10 text-blue-600"
-                            : o.delivery?.status === "returned"
-                            ? "bg-rose-500/10 text-rose-600"
-                            : "bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        {(o.delivery?.status || "placed").replace(/_/g, " ")}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {o.delivery?.estimated_delivery
-                        ? format(new Date(o.delivery.estimated_delivery), "MMM dd")
-                        : "—"}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {hasAwb && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => syncSingleOrder(o.id, o.delivery.tracking_id)}
-                            disabled={isSyncing}
-                            className="h-8 px-2 text-xs text-secondary hover:text-secondary/80 gap-1"
-                            title="Sync live status from Bigship"
-                          >
-                            <RefreshCw size={12} className={isSyncing ? "animate-spin" : ""} />
-                            {isSyncing ? "Syncing…" : "Sync"}
-                          </Button>
-                        )}
-                        <Button size="sm" variant="outline" className="h-8 px-2.5 text-xs" onClick={() => openEdit(o)}>
-                          Manage
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-              {orders.length === 0 && (
+              {loading ? (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                    No orders found
+                    Loading deliveries...
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredOrders.map((o) => {
+                  const hasAwb = Boolean(o.delivery?.tracking_id);
+                  const isSyncing = syncingOrderId === o.id;
+
+                  return (
+                    <TableRow key={o.id}>
+                      <TableCell className="font-mono text-xs">{o.id.slice(0, 8)}</TableCell>
+                      <TableCell className="text-xs whitespace-nowrap">{format(new Date(o.created_at), "MMM dd")}</TableCell>
+                      <TableCell className="text-xs">
+                        {hasAwb ? (
+                          <div className="flex items-center gap-1.5 font-mono">
+                            <span>{o.delivery.tracking_id}</span>
+                            <a
+                              href="https://app.bigship.direct/shipment-tracking"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-muted-foreground hover:text-secondary"
+                              title="View on Bigship Portal"
+                            >
+                              <ExternalLink size={12} />
+                            </a>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground italic">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs">{o.delivery?.carrier || "—"}</TableCell>
+                      <TableCell className="text-xs capitalize">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            o.delivery?.status === "delivered"
+                              ? "bg-emerald-500/10 text-emerald-600"
+                              : o.delivery?.status === "shipped" || o.delivery?.status === "out_for_delivery"
+                              ? "bg-blue-500/10 text-blue-600"
+                              : o.delivery?.status === "delayed"
+                              ? "bg-amber-500/10 text-amber-700"
+                              : o.delivery?.status === "returned"
+                              ? "bg-rose-500/10 text-rose-600"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {(o.delivery?.status || "placed").replace(/_/g, " ")}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-xs whitespace-nowrap">
+                        {o.delivery?.estimated_delivery
+                          ? format(new Date(o.delivery.estimated_delivery), "MMM dd")
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {hasAwb && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => syncSingleOrder(o.id, o.delivery.tracking_id)}
+                              disabled={isSyncing}
+                              className="h-8 px-2 text-xs text-secondary hover:text-secondary/80 gap-1"
+                              title="Sync live status from Bigship"
+                            >
+                              <RefreshCw size={12} className={isSyncing ? "animate-spin" : ""} />
+                              {isSyncing ? "Syncing…" : "Sync"}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="outline" className="h-8 px-2.5 text-xs" onClick={() => openEdit(o)}>
+                            Manage
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+              {!loading && filteredOrders.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    No matching deliveries found
                   </TableCell>
                 </TableRow>
               )}
@@ -304,7 +386,7 @@ const AdminDeliveries = () => {
       </Card>
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Update Delivery & Bigship Tracking</DialogTitle>
           </DialogHeader>
@@ -343,7 +425,6 @@ const AdminDeliveries = () => {
               </p>
             </div>
 
-            {/* Preview Bigship Details Card */}
             {previewBigship && (
               <div className="p-3 rounded-lg bg-muted/60 border border-border text-xs space-y-1.5">
                 <div className="flex items-center justify-between font-semibold">
@@ -417,8 +498,14 @@ const AdminDeliveries = () => {
             <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button size="sm" onClick={save}>
-              Save Delivery Details
+            <Button size="sm" onClick={save} disabled={saving}>
+              {saving ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Saving...
+                </>
+              ) : (
+                "Save Delivery Details"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

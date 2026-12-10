@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { sendOrderLifecycleNotification } from "../_shared/order-notifications.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -13,6 +14,7 @@ function mapBigshipStatus(statusOrTag?: string | null): string {
   if (s.includes("rto") || s.includes("undelivered") || s.includes("lost") || s.includes("return")) return "returned";
   if (s.includes("delivered")) return "delivered";
   if (s.includes("out for delivery") || s.includes("out_for_delivery")) return "out_for_delivery";
+  if (s.includes("delay") || s.includes("stuck") || s.includes("exception")) return "delayed";
   if (s.includes("in-transit") || s.includes("in transit") || s.includes("intransit") || s.includes("shipped") || s.includes("hub") || s.includes("picked")) return "shipped";
   if (s.includes("pickup") || s.includes("manifest") || s.includes("packed")) return "packed";
   return "placed";
@@ -44,29 +46,84 @@ serve(async (req) => {
       syncToDb = Boolean(body.sync);
     }
 
-    // If orderId is provided but awb is missing, fetch awb from database deliveries
-    if (!awb && orderId) {
-      const { data: d } = await supabase
+    // Security check: mutating DB via sync=true requires authenticated staff role AND verified tracking_id ownership
+    let assignedDeliveryAwb = "";
+    let existingDeliveryStatus = "";
+
+    if (syncToDb) {
+      const authHeader = req.headers.get("Authorization");
+      if (!authHeader) {
+        return new Response(JSON.stringify({ success: false, error: "Authentication required to sync delivery state." }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const token = authHeader.replace("Bearer ", "");
+      const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
+      if (authErr || !user) {
+        return new Response(JSON.stringify({ success: false, error: "Invalid session token." }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { data: roles } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .in("role", ["admin", "inventory_manager", "customer_support"]);
+
+      if (!roles || roles.length === 0) {
+        return new Response(JSON.stringify({ success: false, error: "Insufficient permissions to sync delivery state." }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      if (!orderId) {
+        return new Response(JSON.stringify({ success: false, error: "order_id is required when sync=true." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { data: deliveryRow } = await supabase
         .from("deliveries")
-        .select("tracking_id")
+        .select("tracking_id, status")
         .eq("order_id", orderId)
         .maybeSingle();
-      if (d?.tracking_id) {
-        awb = d.tracking_id;
+
+      if (!deliveryRow || !deliveryRow.tracking_id) {
+        return new Response(JSON.stringify({ success: false, error: "Order does not have an assigned tracking number." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
+
+      assignedDeliveryAwb = deliveryRow.tracking_id;
+      existingDeliveryStatus = deliveryRow.status || "";
+
+      if (awb && awb.trim() !== assignedDeliveryAwb.trim()) {
+        return new Response(JSON.stringify({ success: false, error: "AWB does not match the order's assigned tracking number." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      awb = assignedDeliveryAwb;
     }
 
     if (!awb) {
       return new Response(
         JSON.stringify({
           success: false,
-          error: "Either AWB (tracking_id) or order_id with an assigned tracking_id must be provided.",
+          error: "Either AWB (tracking_id) or authenticated order_id with an assigned tracking_id must be provided.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Call Bigship tracking API
     const bigshipUrl = `https://tracking.bigship.direct/api/show-tracking?track_segment=domestic&track_type=awb&track_value=${encodeURIComponent(awb)}`;
     const bigshipRes = await fetch(bigshipUrl, {
       method: "GET",
@@ -78,22 +135,14 @@ serve(async (req) => {
 
     if (bigshipRes.status === 404) {
       return new Response(
-        JSON.stringify({
-          success: false,
-          awb,
-          error: "Shipment not found in Bigship system yet.",
-        }),
+        JSON.stringify({ success: false, awb, error: "Shipment not found in Bigship system yet." }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
     if (!bigshipRes.ok) {
       return new Response(
-        JSON.stringify({
-          success: false,
-          awb,
-          error: `Bigship service error (HTTP ${bigshipRes.status}).`,
-        }),
+        JSON.stringify({ success: false, awb, error: `Bigship service error (HTTP ${bigshipRes.status}).` }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -103,11 +152,7 @@ serve(async (req) => {
 
     if (!data) {
       return new Response(
-        JSON.stringify({
-          success: false,
-          awb,
-          error: payload?.message || "Invalid response from Bigship tracking service.",
-        }),
+        JSON.stringify({ success: false, awb, error: payload?.message || "Invalid response from Bigship tracking service." }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -142,7 +187,6 @@ serve(async (req) => {
       directTrackingUrl: "https://app.bigship.direct/shipment-tracking",
     };
 
-    // Optionally sync to Supabase database deliveries table
     if (syncToDb && orderId) {
       const timelineEntries = checkpoints.map((cp: any) => ({
         status: mapBigshipStatus(cp.tag || cp.order_status),
@@ -160,14 +204,42 @@ serve(async (req) => {
         updateData.estimated_delivery = result.estimatedDelivery;
       }
 
-      await supabase.from("deliveries").update(updateData).eq("order_id", orderId);
+      const { error: delUpdateErr } = await supabase
+        .from("deliveries")
+        .update(updateData)
+        .eq("order_id", orderId);
+
+      if (delUpdateErr) {
+        return new Response(
+          JSON.stringify({ success: false, error: delUpdateErr.message }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
 
       if (result.mappedStatus === "delivered") {
         await supabase.from("orders").update({ status: "delivered" }).eq("id", orderId);
+        if (existingDeliveryStatus !== "delivered") {
+          await sendOrderLifecycleNotification({
+            orderId,
+            eventType: "customer_delivery_update",
+            trackingId: result.trackingNumber,
+            carrier: result.carrier,
+            supabase,
+          });
+        }
       } else if (["shipped", "out_for_delivery"].includes(result.mappedStatus)) {
         const { data: o } = await supabase.from("orders").select("status").eq("id", orderId).maybeSingle();
         if (o && ["placed", "confirmed", "packed"].includes(o.status)) {
           await supabase.from("orders").update({ status: "shipped" }).eq("id", orderId);
+        }
+        if (!["shipped", "out_for_delivery", "delivered"].includes(existingDeliveryStatus)) {
+          await sendOrderLifecycleNotification({
+            orderId,
+            eventType: "customer_shipping_update",
+            trackingId: result.trackingNumber,
+            carrier: result.carrier,
+            supabase,
+          });
         }
       }
     }
@@ -183,4 +255,3 @@ serve(async (req) => {
     );
   }
 });
-

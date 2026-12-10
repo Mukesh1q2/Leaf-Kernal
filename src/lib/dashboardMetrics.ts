@@ -271,6 +271,9 @@ export function calculateDashboardMetricsFromRawData(
       pendingOrdersCount++;
     } else if (status === "cancelled") {
       cancelledOrdersCount++;
+    } else if (status === "refunded") {
+      refunds += total;
+      returnedOrdersCount++;
     }
   }
 
@@ -325,7 +328,9 @@ export function calculateDashboardMetricsFromRawData(
   const dailyMap: Record<string, { date: string; day: string; gross_sales: number; orders_count: number }> = {};
   for (const o of orders) {
     if (isOrderPaid(o)) {
-      const dateStr = new Date(o.created_at).toISOString().slice(0, 10);
+      const dateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+        new Date(o.created_at)
+      );
       const dayLabel = formatKolkataDate(o.created_at, false);
       if (!dailyMap[dateStr]) {
         dailyMap[dateStr] = { date: dateStr, day: dayLabel, gross_sales: 0, orders_count: 0 };
@@ -449,9 +454,10 @@ export async function fetchAdminDashboardMetrics(
 
   let inquiriesCount = 0;
   try {
-    const { count } = await (supabase.from("inquiries" as any) as any)
+    const { count } = await supabase
+      .from("contact_inquiries")
       .select("*", { count: "exact", head: true })
-      .in("status", ["new", "pending", "unread"]);
+      .in("status", ["new", "in_progress", "pending", "unread"]);
     inquiriesCount = count || 0;
   } catch {
     inquiriesCount = 0;

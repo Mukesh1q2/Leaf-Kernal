@@ -73,11 +73,18 @@ Server-side secrets must be configured directly within Supabase using the Supaba
 supabase secrets set \
   RAZORPAY_KEY_ID="rzp_live_xxxxxxxxxxxxxx" \
   RAZORPAY_KEY_SECRET="xxxxxxxxxxxxxxxxxxxxxxxx" \
+  RAZORPAY_WEBHOOK_SECRET="xxxxxxxxxxxxxxxxxxxxxxxx" \
   GEMINI_API_KEY="AIzaSyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
-  CRON_SECRET="<generate-random-32-byte-hex-token>"
+  CRON_SECRET="<generate-random-32-byte-hex-token>" \
+  GMAIL_CLIENT_ID="<client-id>.apps.googleusercontent.com" \
+  GMAIL_CLIENT_SECRET="<client-secret>" \
+  GMAIL_REFRESH_TOKEN="<refresh-token>" \
+  GMAIL_USER_EMAIL="customercare@leafandkernel.com" \
+  ADMIN_NOTIFICATION_EMAIL="customercare@leafandkernel.com" \
+  SITE_URL="https://www.leafandkernel.com"
 ```
 
-*(Note: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically to Edge Functions by Supabase).*
+*(Note: `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically to Edge Functions by Supabase. For complete step-by-step Google Cloud OAuth configuration, refer to `docs/guides/GMAIL_WORKSPACE_SETUP.md`).*
 
 ---
 

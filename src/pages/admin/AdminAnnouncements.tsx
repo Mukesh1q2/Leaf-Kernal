@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 import {
   Sparkles,
   Save,
@@ -129,8 +130,9 @@ export const AdminAnnouncements = () => {
 
   // Handle schedule changes with immediate validation
   const handleScheduleChange = (field: "starts_at" | "ends_at", value: string) => {
-    const nextStarts = field === "starts_at" ? (value ? new Date(value).toISOString() : null) : form.starts_at;
-    const nextEnds = field === "ends_at" ? (value ? new Date(value).toISOString() : null) : form.ends_at;
+    const converted = fromDateTimeLocalInput(value);
+    const nextStarts = field === "starts_at" ? converted : form.starts_at;
+    const nextEnds = field === "ends_at" ? converted : form.ends_at;
 
     const validation = validateAnnouncementSchedule(nextStarts, nextEnds);
     setScheduleError(validation.valid ? null : validation.error || null);
@@ -884,7 +886,7 @@ export const AdminAnnouncements = () => {
                 <Input
                   id="schedule-starts-at"
                   type="datetime-local"
-                  value={form.starts_at ? new Date(form.starts_at).toISOString().slice(0, 16) : ""}
+                  value={toDateTimeLocalInput(form.starts_at)}
                   onChange={(e) => handleScheduleChange("starts_at", e.target.value)}
                   className="mt-1"
                 />
@@ -898,7 +900,7 @@ export const AdminAnnouncements = () => {
                 <Input
                   id="schedule-ends-at"
                   type="datetime-local"
-                  value={form.ends_at ? new Date(form.ends_at).toISOString().slice(0, 16) : ""}
+                  value={toDateTimeLocalInput(form.ends_at)}
                   onChange={(e) => handleScheduleChange("ends_at", e.target.value)}
                   className="mt-1"
                 />

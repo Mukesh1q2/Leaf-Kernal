@@ -14,11 +14,12 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, ImagePlus, Search, Download, History, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, ImagePlus, Search, Download, History, Loader2, ExternalLink } from "lucide-react";
 import { saveRevision } from "@/lib/revisions";
 import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { validateProductPricing, parseProductStockQuantity, validateSlug, generateSlug } from "@/lib/cmsValidation";
+import { generateSafeCsv } from "@/lib/adminReports";
 
 interface Product {
   id: string;
@@ -38,6 +39,8 @@ interface Product {
   benefits: string | null;
   category_id: string | null;
   gallery_urls?: string[] | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
 }
 
 const emptyForm = {
@@ -50,6 +53,8 @@ const emptyForm = {
 const AdminProducts = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
+  const [healthConcerns, setHealthConcerns] = useState<any[]>([]);
+  const [selectedConcernIds, setSelectedConcernIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -112,15 +117,18 @@ const AdminProducts = () => {
     setIsDeleting(true);
     const ids = Array.from(selectedIds);
 
-    // Check which products have orders to avoid breaking historical records
-    const { data: orderedItems } = await supabase
-      .from("order_items")
-      .select("product_id")
-      .in("product_id", ids);
+    // Check which products have orders or bundles to avoid breaking historical records
+    const [{ data: orderedItems }, { data: bundledItems }] = await Promise.all([
+      supabase.from("order_items").select("product_id").in("product_id", ids),
+      supabase.from("bundle_items").select("product_id").in("product_id", ids),
+    ]);
 
-    const orderedSet = new Set((orderedItems || []).map((oi: any) => oi.product_id));
-    const safeToDelete = ids.filter((id) => !orderedSet.has(id));
-    const mustDeactivate = ids.filter((id) => orderedSet.has(id));
+    const protectedSet = new Set([
+      ...(orderedItems || []).map((oi: any) => oi.product_id),
+      ...(bundledItems || []).map((bi: any) => bi.product_id),
+    ]);
+    const safeToDelete = ids.filter((id) => !protectedSet.has(id));
+    const mustDeactivate = ids.filter((id) => protectedSet.has(id));
 
     let deleteError: any = null;
     if (safeToDelete.length > 0) {
@@ -129,7 +137,8 @@ const AdminProducts = () => {
     }
 
     if (mustDeactivate.length > 0) {
-      await supabase.from("products").update({ is_active: false }).in("id", mustDeactivate);
+      const { error: deactErr } = await supabase.from("products").update({ is_active: false }).in("id", mustDeactivate);
+      if (deactErr && !deleteError) deleteError = deactErr;
     }
 
     setIsDeleting(false);
@@ -150,22 +159,30 @@ const AdminProducts = () => {
   };
 
   const fetchProducts = async () => {
-    const [{ data: prods, error: pErr }, { data: cats, error: cErr }] = await Promise.all([
+    setLoading(true);
+    const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: concerns }] = await Promise.all([
       supabase.from("products").select("*").order("created_at", { ascending: false }),
       supabase.from("categories").select("*").order("sort_order"),
+      supabase.from("health_concerns").select("id, name, is_active").order("sort_order"),
     ]);
     if (pErr) toast({ title: "Failed to load products", description: pErr.message, variant: "destructive" });
     if (cErr) toast({ title: "Failed to load categories", description: cErr.message, variant: "destructive" });
     setProducts(prods || []);
     setCategories(cats || []);
+    setHealthConcerns(concerns || []);
     setLoading(false);
   };
 
   useEffect(() => { fetchProducts(); }, []);
 
-  const openNew = () => { setEditId(null); setForm(emptyForm); setDialogOpen(true); };
+  const openNew = () => {
+    setEditId(null);
+    setForm(emptyForm);
+    setSelectedConcernIds([]);
+    setDialogOpen(true);
+  };
 
-  const openEdit = (p: Product) => {
+  const openEdit = async (p: Product) => {
     setEditId(p.id);
     setForm({
       name: p.name, slug: p.slug, price: String(p.price),
@@ -177,8 +194,13 @@ const AdminProducts = () => {
       ingredients: p.ingredients || "", how_to_use: p.how_to_use || "",
       benefits: p.benefits || "", category_id: p.category_id || "",
       image_url: p.image_url || "", gallery_urls: p.gallery_urls || [],
-      seo_title: "", seo_description: "",
+      seo_title: p.seo_title || "", seo_description: p.seo_description || "",
     });
+    const { data: phc } = await supabase
+      .from("product_health_concerns")
+      .select("concern_id")
+      .eq("product_id", p.id);
+    setSelectedConcernIds((phc || []).map((row: any) => row.concern_id));
     setDialogOpen(true);
   };
 
@@ -222,8 +244,11 @@ const AdminProducts = () => {
       category_id: form.category_id || null,
       image_url: form.image_url?.trim() || null,
       gallery_urls: form.gallery_urls || [],
+      seo_title: form.seo_title?.trim() || null,
+      seo_description: form.seo_description?.trim() || null,
     };
 
+    let targetProductId = editId;
     if (editId) {
       const { error } = await supabase.from("products").update(payload).eq("id", editId);
       if (error) {
@@ -240,8 +265,20 @@ const AdminProducts = () => {
         toast({ title: "Failed to create product", description: error.message, variant: "destructive" });
         return;
       }
-      if (data) saveRevision("product", data.id, payload.name, payload);
+      if (data) {
+        targetProductId = data.id;
+        saveRevision("product", data.id, payload.name, payload);
+      }
       toast({ title: "Product created successfully" });
+    }
+
+    if (targetProductId) {
+      await supabase.from("product_health_concerns").delete().eq("product_id", targetProductId);
+      if (selectedConcernIds.length > 0) {
+        await supabase.from("product_health_concerns").insert(
+          selectedConcernIds.map((cid) => ({ product_id: targetProductId!, concern_id: cid }))
+        );
+      }
     }
 
     setSaving(false);
@@ -320,11 +357,25 @@ const AdminProducts = () => {
   };
 
   const exportCSV = () => {
-    const headers = "Name,Slug,Price,Original Price,Stock,Status,Category\n";
-    const rows = products.map(p => `"${p.name}","${p.slug}",${p.price},${p.original_price || ""},${p.stock_quantity},"${p.is_active ? "Active" : "Draft"}","${categories.find(c => c.id === p.category_id)?.name || ""}"`).join("\n");
-    const blob = new Blob([headers + rows], { type: "text/csv" });
+    const csv = generateSafeCsv(
+      ["Name", "Slug", "Price", "Original Price", "Stock", "Status", "Category"],
+      products.map((p) => [
+        p.name,
+        p.slug,
+        p.price,
+        p.original_price ?? "",
+        p.stock_quantity ?? 0,
+        p.is_active ? "Active" : "Draft",
+        categories.find((c) => c.id === p.category_id)?.name || "",
+      ])
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "products.csv"; a.click();
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "products.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   let filtered = products;
@@ -405,7 +456,13 @@ const AdminProducts = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((p) => {
+              {loading ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    Loading products...
+                  </TableCell>
+                </TableRow>
+              ) : filtered.map((p) => {
                 const ss = getStockStatus(p.stock_quantity);
                 const isSelected = selectedIds.has(p.id);
                 return (
@@ -444,6 +501,15 @@ const AdminProducts = () => {
                     <TableCell><span className={`text-xs font-medium px-2 py-1 rounded-full ${ss.cls}`}>{ss.label}</span></TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <a
+                          href={`/product/${p.slug}?preview=true`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Preview product page"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted text-muted-foreground hover:text-foreground"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
                         <Button variant="ghost" size="icon" onClick={() => generateImage(p)} disabled={genLoading === p.id} title="Generate AI Image">
                           <ImagePlus className={`h-4 w-4 ${genLoading === p.id ? "animate-pulse" : ""}`} />
                         </Button>
@@ -491,6 +557,34 @@ const AdminProducts = () => {
                   </SelectContent>
                 </Select>
               </div>
+              {healthConcerns.length > 0 && (
+                <div>
+                  <Label>Health Concerns</Label>
+                  <div className="flex flex-wrap gap-2 mt-1.5">
+                    {healthConcerns.map((hc) => {
+                      const active = selectedConcernIds.includes(hc.id);
+                      return (
+                        <button
+                          key={hc.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedConcernIds((prev) =>
+                              active ? prev.filter((id) => id !== hc.id) : [...prev, hc.id]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
+                            active
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {hc.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div>
                 <Label>Short Description</Label>
                 <Textarea value={form.short_description} onChange={(e) => setForm({ ...form, short_description: e.target.value })} rows={2} maxLength={160} />

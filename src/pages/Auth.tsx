@@ -395,7 +395,7 @@ const Auth = () => {
                           Terms &amp; Conditions
                         </Link>{" "}
                         and{" "}
-                        <Link to="/return-policy" className="text-secondary underline hover:opacity-80">
+                        <Link to="/privacy-policy" className="text-secondary underline hover:opacity-80">
                           Privacy Policy
                         </Link>.
                       </span>

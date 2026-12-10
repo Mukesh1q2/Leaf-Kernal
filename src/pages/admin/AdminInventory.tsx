@@ -26,7 +26,7 @@ interface StockMovement {
   id: string;
   product_id: string;
   quantity_delta: number;
-  old_quantity: number;
+  previous_quantity: number;
   new_quantity: number;
   reason: "restock" | "damage" | "audit_correction" | "sale_return" | "manual_adjustment" | "order_placed" | "order_cancelled";
   notes: string | null;
@@ -506,7 +506,7 @@ const AdminInventory = () => {
                             </span>
                           </TableCell>
                           <TableCell className="text-xs font-mono text-muted-foreground whitespace-nowrap">
-                            {m.old_quantity} &rarr; {m.new_quantity}
+                            {m.previous_quantity} &rarr; {m.new_quantity}
                           </TableCell>
                           <TableCell className="text-xs max-w-[200px] truncate" title={m.notes || ""}>
                             {m.notes || "-"}

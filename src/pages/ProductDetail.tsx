@@ -14,7 +14,7 @@ import { useSubscriptionDiscount, createSubscription } from "@/lib/subscriptions
 import { useToast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 import PincodeChecker from "@/components/PincodeChecker";
-import { DraftPreviewBanner } from "@/components/DraftPreviewBanner";
+import { DraftPreviewBanner, useCmsPreviewAccess } from "@/components/DraftPreviewBanner";
 import { SEOHead } from "@/components/SEOHead";
 import { generateProductSchema } from "@/lib/seo";
 import ProductImage from "@/components/ProductImage";
@@ -23,6 +23,8 @@ import { getExplainableRecommendations, type RecommendedProductWithReason } from
 import { emitCommerceEvent } from "@/lib/commerceEvents";
 import { isFeatureEnabledSync } from "@/lib/featureFlags";
 import ProductOffersSection from "@/components/ProductOffersSection";
+import { sanitizeHtml } from "@/lib/sanitizeHtml";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 const ProductDetail = () => {
   const { slug } = useParams();
@@ -37,11 +39,22 @@ const ProductDetail = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const subDiscount = useSubscriptionDiscount();
+  const { settings } = useStoreSettings();
+  const { isAuthorizedPreview, checked: previewChecked } = useCmsPreviewAccess();
   const [subscribeMode, setSubscribeMode] = useState(false);
   const [cadence, setCadence] = useState(30);
   const [subSaving, setSubSaving] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [activeImage, setActiveImage] = useState(0);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoomed(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomed]);
 
   const handleSubscribe = async () => {
     if (!user) { navigate("/auth"); return; }
@@ -65,10 +78,11 @@ const ProductDetail = () => {
   };
 
   useEffect(() => {
+    if (!previewChecked) return;
     const fetchProduct = async () => {
       setLoading(true);
-      const { data } = await supabase.from("products").select("*").eq("slug", slug).single();
-      if (data) {
+      const { data } = await supabase.from("products").select("*").eq("slug", slug).maybeSingle();
+      if (data && (data.is_active || isAuthorizedPreview)) {
         setProduct(data);
         setActiveImage(0);
         trackActivity("view", data.id, { slug: data.slug });
@@ -90,11 +104,13 @@ const ProductDetail = () => {
         } else {
           setRelatedProducts([]);
         }
+      } else {
+        setProduct(null);
       }
       setLoading(false);
     };
     fetchProduct();
-  }, [slug]);
+  }, [slug, isAuthorizedPreview, previewChecked]);
 
   if (loading) return (
     <div className="min-h-screen bg-background">
@@ -135,17 +151,33 @@ const ProductDetail = () => {
 
   const isStructuredDataEnabled = isFeatureEnabledSync("product_structured_data");
   const isBotanicalRecsEnabled = isFeatureEnabledSync("botanical_recommendations");
+  const maxStock = product.stock_quantity !== null && product.stock_quantity !== undefined ? Number(product.stock_quantity) : null;
+  const isOutOfStock = maxStock !== null && maxStock <= 0;
+  const plainDescFallback = (product.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+  const renderTabContent = (raw: string | null | undefined, emptyText: string) => {
+    if (!raw) return <p>{emptyText}</p>;
+    if (/<[a-z][\s\S]*>/i.test(raw)) {
+      return (
+        <div
+          className="prose prose-neutral max-w-none text-foreground leading-relaxed"
+          dangerouslySetInnerHTML={{ __html: sanitizeHtml(raw) }}
+        />
+      );
+    }
+    return <p className="whitespace-pre-line">{raw}</p>;
+  };
 
   return (
     <div className="min-h-screen bg-background">
       <SEOHead
-        title={product.name}
-        description={product.short_description || product.description}
+        title={product.seo_title || product.name}
+        description={product.seo_description || product.short_description || plainDescFallback}
         image={product.image_url}
-        canonicalUrl={`https://leafandkernel.com/product/${product.slug}`}
+        canonicalUrl={`https://www.leafandkernel.com/product/${product.slug}`}
         jsonLd={isStructuredDataEnabled ? generateProductSchema(product) : undefined}
       />
-      <DraftPreviewBanner />
+      {!product.is_active && <DraftPreviewBanner />}
       <Header />
       <main>
         <div className="container py-4">
@@ -161,7 +193,12 @@ const ProductDetail = () => {
         <div className="container pb-16">
           <div className="grid md:grid-cols-2 gap-8 lg:gap-12">
             <div>
-              <div className="relative aspect-square bg-cream-dark rounded-2xl overflow-hidden cursor-zoom-in group" onClick={() => setZoomed(true)}>
+              <button
+                type="button"
+                onClick={() => setZoomed(true)}
+                aria-label={`Zoom image for ${product.name}`}
+                className="relative w-full aspect-square bg-cream-dark rounded-2xl overflow-hidden cursor-zoom-in group block text-left"
+              >
                 <ProductImage
                   src={currentImage}
                   slug={product.slug}
@@ -169,14 +206,22 @@ const ProductDetail = () => {
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
                 {product.badge && (
-                  <span className="absolute top-4 left-4 bg-secondary text-secondary-foreground text-sm font-bold px-3 py-1.5 rounded-full">{product.badge}</span>
+                  <span className="absolute top-4 left-4 bg-secondary text-secondary-foreground text-sm font-bold px-3 py-1.5 rounded-full">
+                    {product.badge}
+                  </span>
                 )}
-              </div>
+                {isOutOfStock && (
+                  <span className="absolute top-4 right-4 bg-destructive text-destructive-foreground text-xs font-bold px-3 py-1.5 rounded-full">
+                    Out of Stock
+                  </span>
+                )}
+              </button>
               {gallery.length > 1 && (
                 <div className="mt-3 grid grid-cols-5 sm:grid-cols-6 gap-2">
                   {gallery.map((url, i) => (
                     <button
                       key={url + i}
+                      type="button"
                       onClick={() => setActiveImage(i)}
                       className={`aspect-square rounded-lg overflow-hidden border-2 transition ${i === activeImage ? "border-secondary" : "border-transparent hover:border-border"}`}
                       aria-label={`View image ${i + 1}`}
@@ -194,7 +239,21 @@ const ProductDetail = () => {
               )}
             </div>
             {zoomed && (
-              <div onClick={() => setZoomed(false)} className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4 cursor-zoom-out animate-fade-in">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${product.name} zoomed image`}
+                onClick={() => setZoomed(false)}
+                className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4 cursor-zoom-out animate-fade-in"
+              >
+                <button
+                  type="button"
+                  onClick={() => setZoomed(false)}
+                  aria-label="Close zoomed image"
+                  className="absolute top-4 right-4 bg-background/90 text-foreground rounded-full px-3 py-1.5 text-xs font-semibold"
+                >
+                  Close (Esc)
+                </button>
                 <ProductImage
                   src={currentImage}
                   slug={product.slug}
@@ -243,15 +302,39 @@ const ProductDetail = () => {
               <div className="flex items-center gap-4 mt-6">
                 <span className="text-sm font-medium text-foreground">Quantity:</span>
                 <div className="flex items-center border border-border rounded-lg">
-                  <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="p-2 hover:bg-muted transition-colors"><Minus size={16} /></button>
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    disabled={isOutOfStock || quantity <= 1}
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                    className="p-2 hover:bg-muted transition-colors disabled:opacity-40"
+                  >
+                    <Minus size={16} />
+                  </button>
                   <span className="px-4 text-sm font-medium">{quantity}</span>
-                  <button onClick={() => setQuantity(quantity + 1)} className="p-2 hover:bg-muted transition-colors"><Plus size={16} /></button>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    disabled={isOutOfStock || (maxStock !== null && quantity >= maxStock)}
+                    onClick={() => setQuantity(maxStock !== null ? Math.min(maxStock, quantity + 1) : quantity + 1)}
+                    className="p-2 hover:bg-muted transition-colors disabled:opacity-40"
+                  >
+                    <Plus size={16} />
+                  </button>
                 </div>
+                {maxStock !== null && maxStock > 0 && maxStock <= 5 && (
+                  <span className="text-xs font-medium text-amber-700">Only {maxStock} left</span>
+                )}
               </div>
 
               <div className="flex gap-3 mt-6">
-                <button onClick={() => addToCart(product.id, quantity)} className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors">
-                  <ShoppingBag size={20} /> Add to Cart
+                <button
+                  type="button"
+                  disabled={isOutOfStock}
+                  onClick={() => addToCart(product.id, quantity)}
+                  className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ShoppingBag size={20} /> {isOutOfStock ? "Out of Stock" : "Add to Cart"}
                 </button>
                 <button
                   onClick={() => toggleWishlist(product.id)}
@@ -311,7 +394,7 @@ const ProductDetail = () => {
               <div className="grid grid-cols-3 gap-4 mt-8 pt-6 border-t border-border">
                 <div className="text-center">
                   <Truck size={24} className="text-secondary mx-auto mb-1" />
-                  <span className="text-xs text-muted-foreground">Free Shipping 999+</span>
+                  <span className="text-xs text-muted-foreground">Free Shipping {settings.free_shipping_threshold}+</span>
                 </div>
                 <div className="text-center">
                   <Shield size={24} className="text-secondary mx-auto mb-1" />
@@ -331,18 +414,25 @@ const ProductDetail = () => {
           </div>
 
           <div className="mt-12">
-            <div className="flex border-b border-border gap-0 overflow-x-auto">
-              {tabs.map(tab => (
-                <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`px-6 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${activeTab === tab.id ? "border-secondary text-secondary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+            <div role="tablist" aria-label="Product details" className="flex border-b border-border gap-0 overflow-x-auto">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-6 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${activeTab === tab.id ? "border-secondary text-secondary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                >
                   {tab.label}
                 </button>
               ))}
             </div>
-            <div className="py-6 text-foreground leading-relaxed">
-              {activeTab === "description" && <p>{product.description || "No description available."}</p>}
-              {activeTab === "ingredients" && <p>{product.ingredients || "No ingredient information available."}</p>}
-              {activeTab === "how-to-use" && <p>{product.how_to_use || "No usage instructions available."}</p>}
-              {activeTab === "benefits" && <p>{product.benefits || "No benefits information available."}</p>}
+            <div role="tabpanel" className="py-6 text-foreground leading-relaxed">
+              {activeTab === "description" && renderTabContent(product.description, "No description available.")}
+              {activeTab === "ingredients" && renderTabContent(product.ingredients, "No ingredient information available.")}
+              {activeTab === "how-to-use" && renderTabContent(product.how_to_use, "No usage instructions available.")}
+              {activeTab === "benefits" && renderTabContent(product.benefits, "No benefits information available.")}
             </div>
           </div>
 

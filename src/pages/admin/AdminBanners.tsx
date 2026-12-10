@@ -9,9 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, History } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { saveRevision } from "@/lib/revisions";
+import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
+import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 
 const emptyForm = {
   title: "", subtitle: "", image_url: "", cta_text: "Shop Now", cta_link: "/shop",
@@ -22,6 +25,7 @@ const emptyForm = {
 const AdminBanners = () => {
   const [banners, setBanners] = useState<any[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
@@ -57,8 +61,8 @@ const AdminBanners = () => {
       position: b.position,
       sort_order: String(b.sort_order || 0),
       is_active: b.is_active ?? true,
-      starts_at: b.starts_at ? new Date(b.starts_at).toISOString().slice(0, 16) : "",
-      ends_at: b.ends_at ? new Date(b.ends_at).toISOString().slice(0, 16) : "",
+      starts_at: toDateTimeLocalInput(b.starts_at),
+      ends_at: toDateTimeLocalInput(b.ends_at),
     });
     setDialogOpen(true);
   };
@@ -74,27 +78,19 @@ const AdminBanners = () => {
       return;
     }
 
-    let startsAtIso: string | null = null;
-    let endsAtIso: string | null = null;
-    if (form.starts_at) {
-      const s = new Date(form.starts_at);
-      if (isNaN(s.getTime())) {
-        toast({ title: "Invalid start date", variant: "destructive" });
-        return;
-      }
-      startsAtIso = s.toISOString();
+    const startsAtIso = fromDateTimeLocalInput(form.starts_at);
+    const endsAtIso = fromDateTimeLocalInput(form.ends_at);
+    if (form.starts_at && !startsAtIso) {
+      toast({ title: "Invalid start date", variant: "destructive" });
+      return;
     }
-    if (form.ends_at) {
-      const e = new Date(form.ends_at);
-      if (isNaN(e.getTime())) {
-        toast({ title: "Invalid end date", variant: "destructive" });
-        return;
-      }
-      endsAtIso = e.toISOString();
-      if (startsAtIso && new Date(startsAtIso) > e) {
-        toast({ title: "Invalid schedule", description: "End date must be after start date.", variant: "destructive" });
-        return;
-      }
+    if (form.ends_at && !endsAtIso) {
+      toast({ title: "Invalid end date", variant: "destructive" });
+      return;
+    }
+    if (startsAtIso && endsAtIso && new Date(startsAtIso) > new Date(endsAtIso)) {
+      toast({ title: "Invalid schedule", description: "End date must be after start date.", variant: "destructive" });
+      return;
     }
 
     const sortOrder = parseInt(form.sort_order, 10);
@@ -121,14 +117,16 @@ const AdminBanners = () => {
         toast({ title: "Failed to update banner", description: error.message, variant: "destructive" });
         return;
       }
+      saveRevision("banner", editId, payload.title, payload);
       toast({ title: "Banner updated successfully" });
     } else {
-      const { error } = await supabase.from("banners").insert(payload);
+      const { data: created, error } = await supabase.from("banners").insert(payload).select().single();
       if (error) {
         setSaving(false);
         toast({ title: "Failed to create banner", description: error.message, variant: "destructive" });
         return;
       }
+      if (created) saveRevision("banner", created.id, payload.title, payload);
       toast({ title: "Banner created successfully" });
     }
 
@@ -210,7 +208,14 @@ const AdminBanners = () => {
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{editId ? "Edit" : "New"} Banner</DialogTitle></DialogHeader>
+          <DialogHeader className="flex flex-row items-center justify-between">
+            <DialogTitle>{editId ? "Edit" : "New"} Banner</DialogTitle>
+            {editId && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setHistoryOpen(true)} className="gap-1 text-xs">
+                <History className="h-3.5 w-3.5" /> Revisions
+              </Button>
+            )}
+          </DialogHeader>
           <div className="space-y-4">
             <div><Label>Title</Label><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Summer Wellness Sale" /></div>
             <div><Label>Subtitle</Label><Input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="Get up to 25% off on Ashwagandha & Moringa" /></div>
@@ -221,8 +226,8 @@ const AdminBanners = () => {
                 <SelectContent>
                   <SelectItem value="hero">Hero Carousel (Homepage)</SelectItem>
                   <SelectItem value="promo">Promo Banner (Shop & Catalog)</SelectItem>
-                  <SelectItem value="announcement">Announcement Bar</SelectItem>
-                  <SelectItem value="popup">Popup Modal</SelectItem>
+                  <SelectItem value="announcement">Announcement Slot (Prefer Announcements Page)</SelectItem>
+                  <SelectItem value="popup">Popup Slot (Legacy)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -249,6 +254,29 @@ const AdminBanners = () => {
           </div>
         </DialogContent>
       </Dialog>
+
+      <RevisionHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        entityType="banner"
+        entityId={editId}
+        onRestore={(payload) => {
+          setForm({
+            title: payload.title || "",
+            subtitle: payload.subtitle || "",
+            image_url: payload.image_url || "",
+            cta_text: payload.cta_text || "Shop Now",
+            cta_link: payload.cta_link || "/shop",
+            bg_color: payload.bg_color || "#1A4D2E",
+            position: payload.position || "hero",
+            sort_order: String(payload.sort_order ?? 0),
+            is_active: payload.is_active ?? true,
+            starts_at: toDateTimeLocalInput(payload.starts_at),
+            ends_at: toDateTimeLocalInput(payload.ends_at),
+          });
+          toast({ title: "Restored banner draft from revision" });
+        }}
+      />
 
       <ConfirmDialog
         open={deleteDialog.open}

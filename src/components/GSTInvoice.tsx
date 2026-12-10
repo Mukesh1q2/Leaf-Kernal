@@ -102,9 +102,9 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
         </div>
       </div>
 
-      <div ref={invoiceRef} className="bg-white text-gray-900 p-6 rounded-lg border border-border text-sm">
+      <div ref={invoiceRef} className="bg-white text-gray-900 p-4 sm:p-6 rounded-lg border border-border text-sm">
         {/* Header */}
-        <div className="flex justify-between items-start mb-6">
+        <div className="flex flex-col sm:flex-row justify-between items-start gap-3 mb-6">
           <div>
             <h2 className="text-xl font-bold text-gray-900">{companyName}</h2>
             <p className="text-xs text-gray-500 mt-1">{companyAddress}</p>
@@ -120,7 +120,7 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
         <hr className="my-4 border-gray-300" />
 
         {/* Bill To / Ship To */}
-        <div className="grid grid-cols-2 gap-6 mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-6">
           <div>
             <p className="text-xs font-semibold text-gray-500 uppercase mb-1">Bill To</p>
             {address ? (
@@ -144,7 +144,8 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
         </div>
 
         {/* Items Table */}
-        <table className="w-full text-sm">
+        <div className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[460px]">
           <thead>
             <tr className="bg-gray-50">
               <th className="py-2 px-3 text-left text-xs font-semibold text-gray-500 uppercase">#</th>
@@ -168,6 +169,7 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
             ))}
           </tbody>
         </table>
+        </div>
 
         {/* Totals */}
         <div className="flex justify-end mt-4">

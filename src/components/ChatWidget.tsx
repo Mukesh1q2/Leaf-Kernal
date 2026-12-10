@@ -34,6 +34,15 @@ const ChatWidget = () => {
     window.dispatchEvent(new CustomEvent("leafy-chat-open", { detail: { open } }));
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
   // Restore conversation on mount / user change
   useEffect(() => {
     const stored = localStorage.getItem(CONV_KEY);
@@ -115,15 +124,19 @@ const ChatWidget = () => {
         </button>
       )}
       {open && (
-        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 z-50 flex h-[min(70dvh,560px)] max-h-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl animate-fade-in-up md:left-6 md:right-auto md:h-[70vh] md:w-[90vw] md:max-w-sm lg:bottom-6">
+        <div
+          role="dialog"
+          aria-label="Leafy wellness chat assistant"
+          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 z-50 flex h-[min(70dvh,560px)] max-h-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl animate-fade-in-up md:left-6 md:right-auto md:h-[70vh] md:w-[90vw] md:max-w-sm lg:bottom-6"
+        >
           <div className="flex items-center justify-between p-3 bg-primary text-primary-foreground">
             <div>
               <h4 className="font-semibold text-sm">Leafy 🌿</h4>
               <p className="text-[11px] opacity-80">Wellness assistant • Live product & order lookup</p>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={reset} className="hover:opacity-70" aria-label="New chat" title="New chat"><RotateCcw size={16} /></button>
-              <button onClick={() => setOpen(false)} className="hover:opacity-70" aria-label="Close"><X size={18} /></button>
+              <button type="button" onClick={reset} className="p-1.5 hover:opacity-70" aria-label="Start new chat" title="New chat"><RotateCcw size={16} /></button>
+              <button type="button" onClick={() => setOpen(false)} className="p-1.5 hover:opacity-70" aria-label="Close chat"><X size={18} /></button>
             </div>
           </div>
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3">
@@ -149,11 +162,12 @@ const ChatWidget = () => {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") send(); }}
+              aria-label="Message Leafy assistant"
               placeholder="Ask anything…"
               className="flex-1 px-3 py-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-secondary/50"
               disabled={loading}
             />
-            <Button size="icon" onClick={send} disabled={loading || !input.trim()}><Send size={16} /></Button>
+            <Button size="icon" aria-label="Send message" onClick={send} disabled={loading || !input.trim()}><Send size={16} /></Button>
           </div>
         </div>
       )}

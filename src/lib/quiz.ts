@@ -23,9 +23,11 @@ export async function recommendProducts(answers: QuizAnswers, limit = 6): Promis
   if (!products) return [];
 
   const formatMap: Record<string, string[]> = {
-    powders: ["powders"],
-    capsules: ["capsules"],
-    teas: ["teas-infusions", "teas"],
+    powders: ["powders", "superfood-powders"],
+    capsules: ["capsules", "herbal-capsules"],
+    teas: ["teas-infusions", "teas", "herbal-teas"],
+    "oils-ghee": ["oils-ghee", "cold-pressed-oils", "oils"],
+    "seeds-grains": ["seeds-grains", "seeds", "makhana-snacks"],
     any: [],
   };
   const wantedCats = formatMap[answers.format] || [];

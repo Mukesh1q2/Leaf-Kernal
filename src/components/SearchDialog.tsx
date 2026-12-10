@@ -47,6 +47,7 @@ const SearchDialog = ({ open, onOpenChange }: SearchDialogProps) => {
       supabase
         .from("products")
         .select("id, name, slug, image_url, price")
+        .eq("is_active", true)
         .ilike("name", `%${q}%`)
         .limit(6),
       supabase

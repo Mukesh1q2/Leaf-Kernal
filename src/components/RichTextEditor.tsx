@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -46,6 +47,14 @@ const RichTextEditor = ({ content, onChange, placeholder = "Start writing...", c
       onChange(editor.getHTML());
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    const targetContent = content || "";
+    if (editor.getHTML() !== targetContent && !editor.isFocused) {
+      editor.commands.setContent(targetContent, { emitUpdate: false });
+    }
+  }, [editor, content]);
 
   if (!editor) return null;
 

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { trackActivity } from "@/lib/activity";
 
-interface CartItem {
+export interface CartItem {
   id: string;
   product_id: string;
   quantity: number;
@@ -16,92 +16,213 @@ interface CartItem {
     original_price: number | null;
     image_url: string | null;
     slug: string;
+    category_id?: string | null;
+    stock_quantity?: number | null;
+  };
+}
+
+export interface CartBundleComponentItem {
+  product_id: string;
+  quantity: number;
+  product_name?: string;
+  stock_quantity?: number | null;
+}
+
+export interface CartBundleItem {
+  id: string;
+  bundle_id: string;
+  quantity: number;
+  bundle: {
+    id: string;
+    name: string;
+    slug: string;
+    image_url: string | null;
+    bundle_price: number;
+    original_total: number;
+    items: CartBundleComponentItem[];
   };
 }
 
 interface CartContextType {
   items: CartItem[];
+  bundleItems: CartBundleItem[];
   loading: boolean;
   itemCount: number;
   subtotal: number;
   addToCart: (productId: string, quantity?: number) => Promise<void>;
   removeFromCart: (productId: string) => Promise<void>;
   updateQuantity: (productId: string, quantity: number) => Promise<void>;
+  addBundleToCart: (bundleId: string, quantity?: number) => Promise<void>;
+  removeBundleFromCart: (bundleId: string) => Promise<void>;
+  updateBundleQuantity: (bundleId: string, quantity: number) => Promise<void>;
   clearCart: () => Promise<void>;
   refreshCart: () => Promise<void>;
 }
 
 const GUEST_CART_KEY = "leaf_kernel_guest_cart";
+const GUEST_BUNDLES_KEY = "leaf_kernel_guest_bundles";
 
 interface GuestCartItem {
   product_id: string;
   quantity: number;
 }
 
-const getGuestCart = (): GuestCartItem[] => {
+interface GuestBundleItem {
+  bundle_id: string;
+  quantity: number;
+}
+
+function readJsonStorage<T>(key: string): T[] {
   try {
-    const raw = localStorage.getItem(GUEST_CART_KEY);
+    const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
-};
+}
 
-const saveGuestCart = (cart: GuestCartItem[]) => {
+function writeJsonStorage<T>(key: string, value: T[]) {
   try {
-    localStorage.setItem(GUEST_CART_KEY, JSON.stringify(cart));
-  } catch {}
-};
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
+
+const getGuestCart = (): GuestCartItem[] => readJsonStorage<GuestCartItem>(GUEST_CART_KEY);
+const saveGuestCart = (cart: GuestCartItem[]) => writeJsonStorage(GUEST_CART_KEY, cart);
+
+const getGuestBundles = (): GuestBundleItem[] => readJsonStorage<GuestBundleItem>(GUEST_BUNDLES_KEY);
+const saveGuestBundles = (bundles: GuestBundleItem[]) => writeJsonStorage(GUEST_BUNDLES_KEY, bundles);
 
 const CartContext = createContext<CartContextType>({
   items: [],
+  bundleItems: [],
   loading: false,
   itemCount: 0,
   subtotal: 0,
   addToCart: async () => {},
   removeFromCart: async () => {},
   updateQuantity: async () => {},
+  addBundleToCart: async () => {},
+  removeBundleFromCart: async () => {},
+  updateBundleQuantity: async () => {},
   clearCart: async () => {},
   refreshCart: async () => {},
 });
 
 export const useCart = () => useContext(CartContext);
 
+async function hydrateBundleDetails(
+  rawBundles: { id: string; bundle_id: string; quantity: number }[]
+): Promise<CartBundleItem[]> {
+  if (rawBundles.length === 0) return [];
+  const bundleIds = Array.from(new Set(rawBundles.map((b) => b.bundle_id)));
+
+  const { data: bundlesData } = await supabase
+    .from("product_bundles")
+    .select("id, name, slug, image_url, bundle_price, original_total, is_active")
+    .in("id", bundleIds)
+    .eq("is_active", true);
+
+  if (!bundlesData || bundlesData.length === 0) return [];
+
+  const { data: componentData } = await supabase
+    .from("bundle_items")
+    .select("bundle_id, product_id, quantity, products(name, stock_quantity)")
+    .in("bundle_id", bundleIds);
+
+  const itemsByBundle = new Map<string, CartBundleComponentItem[]>();
+  (componentData || []).forEach((row: any) => {
+    const list = itemsByBundle.get(row.bundle_id) || [];
+    list.push({
+      product_id: row.product_id,
+      quantity: row.quantity || 1,
+      product_name: row.products?.name,
+      stock_quantity: row.products?.stock_quantity ?? null,
+    });
+    itemsByBundle.set(row.bundle_id, list);
+  });
+
+  const bundleMap = new Map(bundlesData.map((b: any) => [b.id, b]));
+  return rawBundles
+    .filter((rb) => bundleMap.has(rb.bundle_id))
+    .map((rb) => {
+      const b = bundleMap.get(rb.bundle_id)!;
+      return {
+        id: rb.id,
+        bundle_id: rb.bundle_id,
+        quantity: rb.quantity,
+        bundle: {
+          id: b.id,
+          name: b.name,
+          slug: b.slug,
+          image_url: b.image_url,
+          bundle_price: Number(b.bundle_price),
+          original_total: Number(b.original_total),
+          items: itemsByBundle.get(b.id) || [],
+        },
+      };
+    });
+}
+
 export const CartProvider = ({ children }: { children: ReactNode }) => {
   const { user } = useAuth();
   const [items, setItems] = useState<CartItem[]>([]);
+  const [bundleItems, setBundleItems] = useState<CartBundleItem[]>([]);
   const [loading, setLoading] = useState(false);
 
   const fetchGuestCart = useCallback(async () => {
-    const local = getGuestCart();
-    if (local.length === 0) {
+    const localItems = getGuestCart();
+    const localBundles = getGuestBundles();
+
+    if (localItems.length === 0 && localBundles.length === 0) {
       setItems([]);
+      setBundleItems([]);
       return;
     }
     setLoading(true);
-    const productIds = local.map((i) => i.product_id);
-    const { data: products } = await supabase
-      .from("products")
-      .select("id, name, price, original_price, image_url, slug")
-      .in("id", productIds);
 
-    const prodMap = new Map((products || []).map((p) => [p.id, p]));
-    const cartItems: CartItem[] = local
-      .filter((i) => prodMap.has(i.product_id))
-      .map((i) => ({
-        id: `guest-${i.product_id}`,
-        product_id: i.product_id,
-        quantity: i.quantity,
-        product: prodMap.get(i.product_id)!,
-      }));
-    setItems(cartItems);
+    if (localItems.length > 0) {
+      const productIds = localItems.map((i) => i.product_id);
+      const { data: products } = await supabase
+        .from("products")
+        .select("id, name, price, original_price, image_url, slug, category_id, stock_quantity")
+        .in("id", productIds);
+
+      const prodMap = new Map((products || []).map((p) => [p.id, p]));
+      const cartItems: CartItem[] = localItems
+        .filter((i) => prodMap.has(i.product_id))
+        .map((i) => ({
+          id: `guest-${i.product_id}`,
+          product_id: i.product_id,
+          quantity: i.quantity,
+          product: prodMap.get(i.product_id)!,
+        }));
+      setItems(cartItems);
+    } else {
+      setItems([]);
+    }
+
+    if (localBundles.length > 0) {
+      const hydrated = await hydrateBundleDetails(
+        localBundles.map((b) => ({
+          id: `guest-bundle-${b.bundle_id}`,
+          bundle_id: b.bundle_id,
+          quantity: b.quantity,
+        }))
+      );
+      setBundleItems(hydrated);
+    } else {
+      setBundleItems([]);
+    }
+
     setLoading(false);
   }, []);
 
   const syncGuestCartToUser = useCallback(async (userId: string) => {
-    const local = getGuestCart();
-    if (local.length === 0) return;
-    for (const item of local) {
+    const localItems = getGuestCart();
+    for (const item of localItems) {
       const { data: existing } = await supabase
         .from("cart_items")
         .select("id, quantity")
@@ -120,7 +241,33 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
           .insert({ user_id: userId, product_id: item.product_id, quantity: item.quantity });
       }
     }
-    localStorage.removeItem(GUEST_CART_KEY);
+    if (localItems.length > 0) {
+      localStorage.removeItem(GUEST_CART_KEY);
+    }
+
+    const localBundles = getGuestBundles();
+    for (const b of localBundles) {
+      const { data: existingBundle } = await (supabase as any)
+        .from("cart_bundles")
+        .select("id, quantity")
+        .eq("user_id", userId)
+        .eq("bundle_id", b.bundle_id)
+        .maybeSingle();
+
+      if (existingBundle) {
+        await (supabase as any)
+          .from("cart_bundles")
+          .update({ quantity: existingBundle.quantity + b.quantity })
+          .eq("id", existingBundle.id);
+      } else {
+        await (supabase as any)
+          .from("cart_bundles")
+          .insert({ user_id: userId, bundle_id: b.bundle_id, quantity: b.quantity });
+      }
+    }
+    if (localBundles.length > 0) {
+      localStorage.removeItem(GUEST_BUNDLES_KEY);
+    }
   }, []);
 
   const fetchCart = useCallback(async () => {
@@ -130,34 +277,64 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     }
     setLoading(true);
     await syncGuestCartToUser(user.id);
-    const { data } = await supabase
-      .from("cart_items")
-      .select("id, product_id, quantity, products:product_id(id, name, price, original_price, image_url, slug)")
-      .eq("user_id", user.id);
 
-    if (data) {
-      setItems(data.map((item: any) => ({ ...item, product: item.products })).filter((item: any) => item.product));
+    const [{ data: itemsData }, { data: bundlesRaw }] = await Promise.all([
+      supabase
+        .from("cart_items")
+        .select("id, product_id, quantity, products:product_id(id, name, price, original_price, image_url, slug, category_id, stock_quantity)")
+        .eq("user_id", user.id),
+      (supabase as any)
+        .from("cart_bundles")
+        .select("id, bundle_id, quantity")
+        .eq("user_id", user.id),
+    ]);
+
+    if (itemsData) {
+      setItems(
+        itemsData
+          .map((item: any) => ({ ...item, product: item.products }))
+          .filter((item: any) => item.product)
+      );
     }
+
+    const hydratedBundles = await hydrateBundleDetails(bundlesRaw || []);
+    setBundleItems(hydratedBundles);
     setLoading(false);
   }, [user, fetchGuestCart, syncGuestCartToUser]);
 
-  useEffect(() => { fetchCart(); }, [fetchCart]);
+  useEffect(() => {
+    fetchCart();
+  }, [fetchCart]);
 
-  const itemCount = items.reduce((sum, i) => sum + i.quantity, 0);
-  const subtotal = items.reduce((sum, i) => sum + (i.product?.price ?? 0) * i.quantity, 0);
+  const itemCount =
+    items.reduce((sum, i) => sum + i.quantity, 0) +
+    bundleItems.reduce((sum, b) => sum + b.quantity, 0);
+
+  const subtotal =
+    items.reduce((sum, i) => sum + (i.product?.price ?? 0) * i.quantity, 0) +
+    bundleItems.reduce((sum, b) => sum + (b.bundle?.bundle_price ?? 0) * b.quantity, 0);
 
   // Sync abandoned cart snapshot for authenticated users
   useEffect(() => {
-    if (!user || items.length === 0) return;
+    if (!user || (items.length === 0 && bundleItems.length === 0)) return;
     const timer = setTimeout(async () => {
       try {
-        const snapshot = items.map((i) => ({
-          product_id: i.product_id,
-          name: i.product.name,
-          price: i.product.price,
-          quantity: i.quantity,
-          image_url: i.product.image_url,
-        }));
+        const snapshot = [
+          ...items.map((i) => ({
+            product_id: i.product_id,
+            name: i.product.name,
+            price: i.product.price,
+            quantity: i.quantity,
+            image_url: i.product.image_url,
+          })),
+          ...bundleItems.map((b) => ({
+            bundle_id: b.bundle_id,
+            name: b.bundle.name,
+            price: b.bundle.bundle_price,
+            quantity: b.quantity,
+            image_url: b.bundle.image_url,
+          })),
+        ];
         await supabase.rpc("sync_abandoned_cart", {
           p_snapshot: snapshot,
           p_total: subtotal,
@@ -168,14 +345,51 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [user, items, subtotal]);
+  }, [user, items, bundleItems, subtotal]);
+
+  const checkProductStock = async (productId: string, desiredQty: number): Promise<{ ok: boolean; price?: number }> => {
+    const existingProduct = items.find((i) => i.product_id === productId)?.product;
+    let stockQty = existingProduct?.stock_quantity;
+    let prodName = existingProduct?.name || "This product";
+    let price = existingProduct?.price;
+
+    if (stockQty === undefined) {
+      const { data } = await supabase
+        .from("products")
+        .select("id, name, price, stock_quantity")
+        .eq("id", productId)
+        .maybeSingle();
+      if (data) {
+        stockQty = data.stock_quantity;
+        prodName = data.name;
+        price = data.price;
+      }
+    }
+
+    if (stockQty !== null && stockQty !== undefined) {
+      if (stockQty <= 0) {
+        toast.error(`${prodName} is currently out of stock.`);
+        return { ok: false };
+      }
+      if (desiredQty > stockQty) {
+        toast.error(`Only ${stockQty} unit${stockQty === 1 ? "" : "s"} of ${prodName} available.`);
+        return { ok: false };
+      }
+    }
+    return { ok: true, price };
+  };
 
   const addToCart = async (productId: string, quantity = 1) => {
+    const existing = items.find((i) => i.product_id === productId);
+    const desiredQty = (existing?.quantity || 0) + quantity;
+    const stockCheck = await checkProductStock(productId, desiredQty);
+    if (!stockCheck.ok) return;
+
     if (!user) {
       const local = getGuestCart();
-      const existing = local.find((i) => i.product_id === productId);
-      if (existing) {
-        existing.quantity += quantity;
+      const localExisting = local.find((i) => i.product_id === productId);
+      if (localExisting) {
+        localExisting.quantity += quantity;
       } else {
         local.push({ product_id: productId, quantity });
       }
@@ -185,14 +399,13 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       trackActivity("add_to_cart", productId, { quantity, guest: true });
       return;
     }
-    const product = items.find((i) => i.product_id === productId)?.product;
-    const existing = items.find((i) => i.product_id === productId);
+
     if (existing) {
       await supabase.from("cart_items").update({ quantity: existing.quantity + quantity }).eq("id", existing.id);
     } else {
       await supabase.from("cart_items").insert({ user_id: user.id, product_id: productId, quantity });
     }
-    trackEvent("add_to_cart", { currency: "INR", value: (product?.price || 0) * quantity, item_id: productId, quantity });
+    trackEvent("add_to_cart", { currency: "INR", value: (stockCheck.price || 0) * quantity, item_id: productId, quantity });
     trackActivity("add_to_cart", productId, { quantity });
     toast.success("Added to cart!");
     await fetchCart();
@@ -214,6 +427,9 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       await removeFromCart(productId);
       return;
     }
+    const stockCheck = await checkProductStock(productId, quantity);
+    if (!stockCheck.ok) return;
+
     if (!user) {
       const local = getGuestCart();
       const existing = local.find((i) => i.product_id === productId);
@@ -228,18 +444,146 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     await fetchCart();
   };
 
+  const checkBundleStock = async (bundleId: string, desiredQty: number): Promise<boolean> => {
+    const existingBundle = bundleItems.find((b) => b.bundle_id === bundleId)?.bundle;
+    let components = existingBundle?.items;
+    let bundlePrice = existingBundle?.bundle_price;
+
+    if (!components) {
+      const hydrated = await hydrateBundleDetails([{ id: bundleId, bundle_id: bundleId, quantity: desiredQty }]);
+      if (hydrated.length === 0) {
+        toast.error("This combo is currently unavailable.");
+        return false;
+      }
+      components = hydrated[0].bundle.items;
+      bundlePrice = hydrated[0].bundle.bundle_price;
+    }
+
+    if (!components || components.length === 0) {
+      toast.error("This combo contains no active products.");
+      return false;
+    }
+
+    for (const comp of components) {
+      if (comp.stock_quantity !== null && comp.stock_quantity !== undefined) {
+        const needed = comp.quantity * desiredQty;
+        if (comp.stock_quantity <= 0 || needed > comp.stock_quantity) {
+          toast.error(
+            `Not enough stock for ${comp.product_name || "combo item"} (only ${Math.max(0, comp.stock_quantity)} left).`
+          );
+          return false;
+        }
+      }
+    }
+    void bundlePrice;
+    return true;
+  };
+
+  const addBundleToCart = async (bundleId: string, quantity = 1) => {
+    const existing = bundleItems.find((b) => b.bundle_id === bundleId);
+    const desiredQty = (existing?.quantity || 0) + quantity;
+    const ok = await checkBundleStock(bundleId, desiredQty);
+    if (!ok) return;
+
+    if (!user) {
+      const local = getGuestBundles();
+      const localExisting = local.find((b) => b.bundle_id === bundleId);
+      if (localExisting) {
+        localExisting.quantity += quantity;
+      } else {
+        local.push({ bundle_id: bundleId, quantity });
+      }
+      saveGuestBundles(local);
+      toast.success("Bundle added to cart!");
+      await fetchGuestCart();
+      return;
+    }
+
+    if (existing) {
+      await (supabase as any)
+        .from("cart_bundles")
+        .update({ quantity: existing.quantity + quantity })
+        .eq("id", existing.id);
+    } else {
+      await (supabase as any)
+        .from("cart_bundles")
+        .insert({ user_id: user.id, bundle_id: bundleId, quantity });
+    }
+    toast.success("Bundle added to cart!");
+    await fetchCart();
+  };
+
+  const removeBundleFromCart = async (bundleId: string) => {
+    if (!user) {
+      const local = getGuestBundles().filter((b) => b.bundle_id !== bundleId);
+      saveGuestBundles(local);
+      await fetchGuestCart();
+      return;
+    }
+    await (supabase as any).from("cart_bundles").delete().eq("user_id", user.id).eq("bundle_id", bundleId);
+    await fetchCart();
+  };
+
+  const updateBundleQuantity = async (bundleId: string, quantity: number) => {
+    if (quantity <= 0) {
+      await removeBundleFromCart(bundleId);
+      return;
+    }
+    const ok = await checkBundleStock(bundleId, quantity);
+    if (!ok) return;
+
+    if (!user) {
+      const local = getGuestBundles();
+      const existing = local.find((b) => b.bundle_id === bundleId);
+      if (existing) {
+        existing.quantity = quantity;
+        saveGuestBundles(local);
+      }
+      await fetchGuestCart();
+      return;
+    }
+    await (supabase as any)
+      .from("cart_bundles")
+      .update({ quantity })
+      .eq("user_id", user.id)
+      .eq("bundle_id", bundleId);
+    await fetchCart();
+  };
+
   const clearCart = async () => {
     if (!user) {
       localStorage.removeItem(GUEST_CART_KEY);
+      localStorage.removeItem(GUEST_BUNDLES_KEY);
       setItems([]);
+      setBundleItems([]);
       return;
     }
-    await supabase.from("cart_items").delete().eq("user_id", user.id);
+    await Promise.all([
+      supabase.from("cart_items").delete().eq("user_id", user.id),
+      (supabase as any).from("cart_bundles").delete().eq("user_id", user.id),
+    ]);
     setItems([]);
+    setBundleItems([]);
   };
 
   return (
-    <CartContext.Provider value={{ items, loading, itemCount, subtotal, addToCart, removeFromCart, updateQuantity, clearCart, refreshCart: fetchCart }}>
+    <CartContext.Provider
+      value={{
+        items,
+        bundleItems,
+        loading,
+        itemCount,
+        subtotal,
+        addToCart,
+        removeFromCart,
+        updateQuantity,
+        addBundleToCart,
+        removeBundleFromCart,
+        updateBundleQuantity,
+        clearCart,
+        refreshCart: fetchCart,
+      }}
+    >
       {children}
     </CartContext.Provider>
   );

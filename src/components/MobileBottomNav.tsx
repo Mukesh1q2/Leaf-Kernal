@@ -58,8 +58,8 @@ const MobileBottomNav = () => {
   useEffect(() => {
     let active = true;
     void Promise.all([
-      supabase.from("categories").select("name,slug,sort_order").order("sort_order").limit(12),
-      supabase.from("health_concerns").select("*").order("sort_order").limit(12),
+      supabase.from("categories").select("name,slug,sort_order").eq("is_active", true).order("sort_order").limit(12),
+      supabase.from("health_concerns").select("*").eq("is_active", true).order("sort_order").limit(12),
     ]).then(([categoryResult, concernResult]) => {
       if (!active) return;
       if (categoryResult.data) setCategories(categoryResult.data);
