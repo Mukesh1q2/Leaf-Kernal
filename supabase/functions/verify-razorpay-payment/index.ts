@@ -4,6 +4,7 @@ import {
   processOrderEmailNotifications,
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
+import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
 
 const ALLOWED_ORIGINS = [
   "https://leafandkernel.com",
@@ -177,16 +178,22 @@ serve(async (req) => {
 
     if (confirmErr) {
       console.error("[VERIFY] Failed to transition order to confirmed:", confirmErr.message);
-      await notifyAdminStaffInApp({
+      const recovery = await handleStockConflictAutoRefund({
         supabase,
         orderId: order_id,
-        type: "admin_alert",
-        title: `⚠️ Payment Needs Attention (#${order_id.slice(0, 8).toUpperCase()})`,
-        message: `Razorpay payment ${razorpay_payment_id} verified, but order confirmation failed: ${confirmErr.message}`,
+        userId: user.id,
+        razorpayPaymentId: razorpay_payment_id,
+        orderTotal: Number(existingOrder.total) || 0,
+        loyaltyPointsRedeemed: existingOrder.loyalty_points_redeemed,
+        conflictReason: confirmErr.message || "Stock conflict at confirmation",
       });
       return new Response(JSON.stringify({
         success: false,
-        error: confirmErr.message || "Unable to confirm order (stock or state conflict). Please contact support with your payment ID.",
+        refund_initiated: recovery.refunded,
+        refund_id: recovery.refundId || null,
+        error: recovery.refunded
+          ? `An item sold out before payment confirmation. Your payment (${razorpay_payment_id}) has been automatically refunded (${recovery.refundId || "processing"}).`
+          : confirmErr.message || "Unable to confirm order (stock conflict). Please contact support with your payment ID.",
       }), {
         status: 409,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

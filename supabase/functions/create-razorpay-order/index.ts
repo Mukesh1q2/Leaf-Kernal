@@ -20,32 +20,62 @@ function getCorsHeaders(req: Request): Record<string, string> {
   };
 }
 
-function buildNormalizedAddress(raw: any, fallbackEmail: string, fallbackName: string) {
-  if (!raw || typeof raw !== "object") return null;
+function normalizeIndianMobile(rawPhone: unknown): string | null {
+  let digits = String(rawPhone ?? "").replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  return /^[6-9]\d{9}$/.test(digits) ? digits : null;
+}
+
+function buildNormalizedAddress(
+  raw: any,
+  fallbackEmail: string,
+  fallbackName: string
+): { snapshot: Record<string, any> | null; error?: string; field?: string } {
+  if (!raw || typeof raw !== "object") {
+    return { snapshot: null, error: "Please select or enter a delivery address.", field: "address" };
+  }
   const fullName = String(raw.full_name || raw.name || fallbackName || "").trim();
   const street = String(raw.address_line1 || raw.street || "").trim();
   const line2 = String(raw.address_line2 || "").trim();
   const city = String(raw.city || "").trim();
   const state = String(raw.state || "").trim();
   const pincode = String(raw.pincode || "").replace(/\D/g, "").slice(0, 6);
-  const phone = String(raw.phone || "").trim();
+  const mobile = normalizeIndianMobile(raw.phone);
   const email = String(raw.email || fallbackEmail || "").trim().toLowerCase();
 
-  if (!fullName || !street || !city || !state || !/^\d{6}$/.test(pincode) || phone.replace(/\D/g, "").length < 10) {
-    return null;
+  if (fullName.length < 2) {
+    return { snapshot: null, error: "Please enter the recipient's full name.", field: "full_name" };
+  }
+  if (!mobile) {
+    return { snapshot: null, error: "Please enter a valid 10-digit Indian mobile number starting with 6–9.", field: "phone" };
+  }
+  if (street.length < 5) {
+    return { snapshot: null, error: "Please enter a complete street/house address.", field: "address_line1" };
+  }
+  if (!city) {
+    return { snapshot: null, error: "Please enter the delivery city.", field: "city" };
+  }
+  if (!state) {
+    return { snapshot: null, error: "Please enter the delivery state.", field: "state" };
+  }
+  if (!/^[1-9]\d{5}$/.test(pincode)) {
+    return { snapshot: null, error: "Please enter a valid 6-digit Indian PIN code (cannot start with 0).", field: "pincode" };
   }
 
   return {
-    name: fullName,
-    full_name: fullName,
-    email,
-    phone,
-    street,
-    address_line1: street,
-    address_line2: line2 || null,
-    city,
-    state,
-    pincode,
+    snapshot: {
+      name: fullName,
+      full_name: fullName,
+      email,
+      phone: mobile,
+      street,
+      address_line1: street,
+      address_line2: line2 || null,
+      city,
+      state,
+      pincode,
+    },
   };
 }
 
@@ -86,8 +116,30 @@ serve(async (req) => {
     }
 
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+
+    // Support releasing a dismissed pending checkout cleanly
+    if (body?.action === "release_pending" && body?.order_id) {
+      const { data: released } = await supabase.rpc("release_pending_checkout", {
+        p_order_id: body.order_id,
+        p_user_id: user.id,
+      });
+      return new Response(JSON.stringify({ success: true, released: Boolean(released) }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (body?.previous_pending_order_id) {
+      await supabase.rpc("release_pending_checkout", {
+        p_order_id: body.previous_pending_order_id,
+        p_user_id: user.id,
+      });
+    }
+
     const redeemPoints = Math.max(0, parseInt(body?.redeem_points ?? 0, 10) || 0);
     const couponCode = typeof body?.coupon_code === "string" ? body.coupon_code.trim().toUpperCase() : null;
+    const idempotencyKey = typeof body?.idempotency_key === "string"
+      ? body.idempotency_key.trim().slice(0, 128)
+      : null;
 
     // 1. Resolve & validate shipping address snapshot
     let addressSource = body?.address || null;
@@ -111,20 +163,22 @@ serve(async (req) => {
       addressSource = defaultAddr;
     }
 
-    const addressSnapshot = buildNormalizedAddress(
+    const addrResult = buildNormalizedAddress(
       addressSource,
       user.email || "",
       String(user.user_metadata?.full_name || "")
     );
 
-    if (!addressSnapshot) {
+    if (!addrResult.snapshot) {
       return new Response(JSON.stringify({
-        error: "Please enter a valid shipping address (name, 10-digit phone, street, city, state, and 6-digit PIN code) before checkout.",
+        error: addrResult.error || "Please enter a valid delivery address.",
+        field: addrResult.field,
       }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    const addressSnapshot = addrResult.snapshot;
 
     // 2. Fetch cart items and cart bundles with full category & stock metadata
     const [{ data: cartItems, error: cartError }, { data: cartBundles, error: bundleErr }] = await Promise.all([
@@ -219,7 +273,6 @@ serve(async (req) => {
 
       subtotal += bundleLineTotal;
 
-      // Prorate bundle price cleanly onto component order_items so inventory triggers deduct component SKUs
       let remainingPaise = Math.round(bundleLineTotal * 100);
       bItems.forEach((bi: any, idx: number) => {
         const p = bi.products;
@@ -249,19 +302,6 @@ serve(async (req) => {
           bundle_name: bundle.name,
         });
       });
-    }
-
-    for (const entry of stockDemand.values()) {
-      if (entry.stock < entry.demanded) {
-        return new Response(JSON.stringify({
-          error: entry.stock <= 0
-            ? `"${entry.name}" is out of stock.`
-            : `Only ${entry.stock} unit(s) of "${entry.name}" left in stock (requested ${entry.demanded}).`,
-        }), {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
     }
 
     // 4. Loyalty redemption & store shipping threshold
@@ -338,46 +378,112 @@ serve(async (req) => {
       });
     }
 
-    // 6. Create pending order with authoritative snapshot
-    const { data: order, error: orderError } = await supabase
-      .from("orders")
-      .insert({
-        user_id: user.id,
-        subtotal: Number(subtotal.toFixed(2)),
-        shipping,
-        total: Number(total.toFixed(2)),
-        status: "pending",
-        loyalty_points_redeemed: loyaltyPointsApplied,
-        loyalty_discount: loyaltyDiscount,
-        coupon_discount: couponDiscount,
-        coupon_code: couponCode,
-        coupon_id: validatedCouponId,
-        discount: totalDiscount,
-        address_snapshot: addressSnapshot,
-      })
-      .select()
-      .single();
+    // 6. Idempotent reuse: if an active pending order already exists for this idempotency_key with matching amount
+    if (idempotencyKey) {
+      const { data: existingOrder } = await supabase
+        .from("orders")
+        .select("id, status, stripe_session_id, total")
+        .eq("user_id", user.id)
+        .eq("checkout_idempotency_key", idempotencyKey)
+        .maybeSingle();
 
-    if (orderError) throw orderError;
+      if (existingOrder) {
+        if (["confirmed", "shipped", "delivered"].includes(existingOrder.status)) {
+          return new Response(JSON.stringify({
+            error: "This checkout session was already paid and confirmed.",
+            already_confirmed: true,
+            order_id: existingOrder.id,
+          }), {
+            status: 409,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
 
-    if (loyaltyPointsApplied > 0) {
-      await supabase.from("loyalty_points").insert({
-        user_id: user.id,
-        points: -loyaltyPointsApplied,
-        type: "redeem",
-        order_id: order.id,
-        description: "Redeemed at checkout",
+        const existingPaise = Math.round(Number(existingOrder.total) * 100);
+        if (
+          existingOrder.status === "pending" &&
+          existingOrder.stripe_session_id?.startsWith("order_") &&
+          existingPaise === amountInPaise
+        ) {
+          // Verify active reservation still exists (extend / check stock)
+          const { data: activeRes } = await supabase
+            .from("stock_reservations")
+            .select("id")
+            .eq("order_id", existingOrder.id)
+            .eq("status", "active")
+            .gt("expires_at", new Date().toISOString())
+            .limit(1);
+
+          if (activeRes && activeRes.length > 0) {
+            return new Response(JSON.stringify({
+              order_id: existingOrder.id,
+              razorpay_order_id: existingOrder.stripe_session_id,
+              razorpay_key_id: razorpayKeyId,
+              amount: amountInPaise,
+              currency: "INR",
+              subtotal: Number(subtotal.toFixed(2)),
+              shipping,
+              discount: totalDiscount,
+              total: Number(total.toFixed(2)),
+              user_email: addressSnapshot.email || user.email,
+              user_name: addressSnapshot.name || user.user_metadata?.full_name || "",
+              user_phone: addressSnapshot.phone || "",
+              reused: true,
+            }), {
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          }
+
+          // Previous hold expired: release old pending order & create a fresh checkout attempt below
+          await supabase.rpc("release_pending_checkout", {
+            p_order_id: existingOrder.id,
+            p_user_id: user.id,
+          });
+          await supabase
+            .from("orders")
+            .update({ checkout_idempotency_key: null })
+            .eq("id", existingOrder.id);
+        } else if (existingOrder.status === "pending") {
+          await supabase.rpc("release_pending_checkout", {
+            p_order_id: existingOrder.id,
+            p_user_id: user.id,
+          });
+          await supabase
+            .from("orders")
+            .update({ checkout_idempotency_key: null })
+            .eq("id", existingOrder.id);
+        }
+      }
+    }
+
+    // 7. Pre-check stock minus active reservations before calling Razorpay
+    const productIds = Array.from(stockDemand.keys());
+    const reservedMap = new Map<string, number>();
+    if (productIds.length > 0) {
+      const { data: reservedRows } = await supabase.rpc("get_reserved_stock_for_products", {
+        p_product_ids: productIds,
+      });
+      (reservedRows || []).forEach((r: any) => {
+        reservedMap.set(r.product_id, Number(r.reserved_qty || 0));
       });
     }
 
-    const dbOrderItems = preparedOrderItems.map(({ category_id: _c, ...rest }) => ({
-      order_id: order.id,
-      ...rest,
-    }));
-    const { error: itemsErr } = await supabase.from("order_items").insert(dbOrderItems);
-    if (itemsErr) throw itemsErr;
+    for (const [productId, entry] of stockDemand.entries()) {
+      const available = Math.max(0, entry.stock - (reservedMap.get(productId) || 0));
+      if (available < entry.demanded) {
+        return new Response(JSON.stringify({
+          error: available <= 0
+            ? `"${entry.name}" is out of stock (or temporarily reserved by another active checkout).`
+            : `Only ${available} unit(s) of "${entry.name}" available (requested ${entry.demanded}).`,
+        }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
 
-    // 7. Create Razorpay Order
+    // 8. Create Razorpay Order FIRST so Razorpay failure leaves zero orphan DB rows or loyalty deductions
+    const pendingOrderId = crypto.randomUUID();
     const razorpayAuth = btoa(`${razorpayKeyId}:${razorpayKeySecret}`);
     const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
       method: "POST",
@@ -388,9 +494,9 @@ serve(async (req) => {
       body: JSON.stringify({
         amount: amountInPaise,
         currency: "INR",
-        receipt: order.id,
+        receipt: pendingOrderId,
         notes: {
-          order_id: order.id,
+          order_id: pendingOrderId,
           user_id: user.id,
         },
       }),
@@ -399,28 +505,56 @@ serve(async (req) => {
     if (!rzpResponse.ok) {
       const errBody = await rzpResponse.text();
       return new Response(JSON.stringify({ error: `Razorpay API error: ${errBody}` }), {
-        status: 500,
+        status: 502,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     const rzpOrder = await rzpResponse.json();
 
-    const { error: bindErr } = await supabase
-      .from("orders")
-      .update({ stripe_session_id: rzpOrder.id })
-      .eq("id", order.id);
-    if (bindErr) throw bindErr;
+    // 9. Atomically insert order + order_items + loyalty redemption + 15-min stock reservation
+    const dbOrderItems = preparedOrderItems.map(({ category_id: _c, ...rest }) => rest);
+    const { error: atomicErr } = await supabase.rpc("create_checkout_order_atomic", {
+      p_order_id: pendingOrderId,
+      p_user_id: user.id,
+      p_idempotency_key: idempotencyKey,
+      p_razorpay_order_id: rzpOrder.id,
+      p_subtotal: Number(subtotal.toFixed(2)),
+      p_shipping: shipping,
+      p_total: Number(total.toFixed(2)),
+      p_loyalty_points: loyaltyPointsApplied,
+      p_loyalty_discount: loyaltyDiscount,
+      p_coupon_discount: couponDiscount,
+      p_coupon_code: couponCode,
+      p_coupon_id: validatedCouponId,
+      p_discount: totalDiscount,
+      p_address_snapshot: addressSnapshot,
+      p_items: dbOrderItems,
+      p_reservation_ttl_minutes: 15,
+    });
+
+    if (atomicErr) {
+      const isConflict = atomicErr.code === "22003" || atomicErr.code === "22023" || atomicErr.code === "P0002";
+      return new Response(JSON.stringify({ error: atomicErr.message || "Unable to reserve stock or create order." }), {
+        status: isConflict ? 409 : 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     return new Response(JSON.stringify({
-      order_id: order.id,
+      order_id: pendingOrderId,
       razorpay_order_id: rzpOrder.id,
       razorpay_key_id: razorpayKeyId,
       amount: rzpOrder.amount,
       currency: rzpOrder.currency,
+      subtotal: Number(subtotal.toFixed(2)),
+      shipping,
+      discount: totalDiscount,
+      total: Number(total.toFixed(2)),
       user_email: addressSnapshot.email || user.email,
       user_name: addressSnapshot.name || user.user_metadata?.full_name || "",
       user_phone: addressSnapshot.phone || "",
+      reused: false,
     }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

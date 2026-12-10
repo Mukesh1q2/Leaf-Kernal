@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { MessageCircle, X, Send, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -22,12 +23,44 @@ const WELCOME: Msg = { role: "assistant", content: "Hi! I'm **Leafy** 🌿 — y
 
 const ChatWidget = () => {
   const { user, session } = useAuth();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [convId, setConvId] = useState<string | null>(null);
+  const [formInputActive, setFormInputActive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const isCheckoutRoute = pathname.startsWith("/cart") || pathname.startsWith("/checkout");
+
+  // Hide the floating launcher below `lg` while typing in page form fields so it never overlaps inputs
+  useEffect(() => {
+    let blurTimer: number | undefined;
+    const isPageField = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.closest('[aria-label="Leafy wellness chat assistant"]')) return false;
+      return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (blurTimer) window.clearTimeout(blurTimer);
+      if (isPageField(e.target)) setFormInputActive(true);
+    };
+    const onFocusOut = () => {
+      blurTimer = window.setTimeout(() => {
+        if (!isPageField(document.activeElement)) {
+          setFormInputActive(false);
+        }
+      }, 120);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      if (blurTimer) window.clearTimeout(blurTimer);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
 
   // Notify other floating widgets (e.g. WhatsApp button) so they can move out of the way on mobile
   useEffect(() => {
@@ -117,7 +150,9 @@ const ChatWidget = () => {
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 z-40 rounded-full bg-secondary p-3.5 text-secondary-foreground shadow-lg transition-transform hover:scale-110 md:left-6 md:p-4 lg:bottom-6"
+          className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 z-40 rounded-full bg-secondary p-3.5 text-secondary-foreground shadow-lg transition-transform hover:scale-110 md:left-6 md:p-4 lg:bottom-6 ${
+            isCheckoutRoute || formInputActive ? "hidden lg:inline-flex" : ""
+          }`}
           aria-label="Open chat"
         >
           <MessageCircle size={24} />

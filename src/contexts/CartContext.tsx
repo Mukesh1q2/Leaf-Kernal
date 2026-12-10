@@ -220,54 +220,86 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     setLoading(false);
   }, []);
 
-  const syncGuestCartToUser = useCallback(async (userId: string) => {
-    const localItems = getGuestCart();
-    for (const item of localItems) {
-      const { data: existing } = await supabase
-        .from("cart_items")
-        .select("id, quantity")
-        .eq("user_id", userId)
-        .eq("product_id", item.product_id)
-        .maybeSingle();
+  const syncGuestCartToUser = useCallback(async (userId: string): Promise<{ failedCount: number }> => {
+    let failedCount = 0;
 
-      if (existing) {
-        await supabase
-          .from("cart_items")
-          .update({ quantity: existing.quantity + item.quantity })
-          .eq("id", existing.id);
-      } else {
-        await supabase
-          .from("cart_items")
-          .insert({ user_id: userId, product_id: item.product_id, quantity: item.quantity });
-      }
-    }
+    const localItems = getGuestCart();
     if (localItems.length > 0) {
-      localStorage.removeItem(GUEST_CART_KEY);
+      const failedItems: typeof localItems = [];
+      for (const item of localItems) {
+        const { data: existing, error: selErr } = await supabase
+          .from("cart_items")
+          .select("id, quantity")
+          .eq("user_id", userId)
+          .eq("product_id", item.product_id)
+          .maybeSingle();
+
+        if (selErr) {
+          failedItems.push(item);
+          continue;
+        }
+
+        const { error: writeErr } = existing
+          ? await supabase
+              .from("cart_items")
+              .update({ quantity: existing.quantity + item.quantity })
+              .eq("id", existing.id)
+          : await supabase
+              .from("cart_items")
+              .insert({ user_id: userId, product_id: item.product_id, quantity: item.quantity });
+
+        if (writeErr) {
+          failedItems.push(item);
+        }
+      }
+
+      if (failedItems.length > 0) {
+        saveGuestCart(failedItems);
+        failedCount += failedItems.length;
+      } else {
+        localStorage.removeItem(GUEST_CART_KEY);
+      }
     }
 
     const localBundles = getGuestBundles();
-    for (const b of localBundles) {
-      const { data: existingBundle } = await (supabase as any)
-        .from("cart_bundles")
-        .select("id, quantity")
-        .eq("user_id", userId)
-        .eq("bundle_id", b.bundle_id)
-        .maybeSingle();
+    if (localBundles.length > 0) {
+      const failedBundles: typeof localBundles = [];
+      for (const b of localBundles) {
+        const { data: existingBundle, error: selErr } = await (supabase as any)
+          .from("cart_bundles")
+          .select("id, quantity")
+          .eq("user_id", userId)
+          .eq("bundle_id", b.bundle_id)
+          .maybeSingle();
 
-      if (existingBundle) {
-        await (supabase as any)
-          .from("cart_bundles")
-          .update({ quantity: existingBundle.quantity + b.quantity })
-          .eq("id", existingBundle.id);
+        if (selErr) {
+          failedBundles.push(b);
+          continue;
+        }
+
+        const { error: writeErr } = existingBundle
+          ? await (supabase as any)
+              .from("cart_bundles")
+              .update({ quantity: existingBundle.quantity + b.quantity })
+              .eq("id", existingBundle.id)
+          : await (supabase as any)
+              .from("cart_bundles")
+              .insert({ user_id: userId, bundle_id: b.bundle_id, quantity: b.quantity });
+
+        if (writeErr) {
+          failedBundles.push(b);
+        }
+      }
+
+      if (failedBundles.length > 0) {
+        saveGuestBundles(failedBundles);
+        failedCount += failedBundles.length;
       } else {
-        await (supabase as any)
-          .from("cart_bundles")
-          .insert({ user_id: userId, bundle_id: b.bundle_id, quantity: b.quantity });
+        localStorage.removeItem(GUEST_BUNDLES_KEY);
       }
     }
-    if (localBundles.length > 0) {
-      localStorage.removeItem(GUEST_BUNDLES_KEY);
-    }
+
+    return { failedCount };
   }, []);
 
   const fetchCart = useCallback(async () => {
@@ -276,30 +308,45 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
     setLoading(true);
-    await syncGuestCartToUser(user.id);
+    try {
+      const { failedCount } = await syncGuestCartToUser(user.id);
+      if (failedCount > 0) {
+        toast.error("Some guest cart items could not be synced to your account and remain saved locally.");
+      }
 
-    const [{ data: itemsData }, { data: bundlesRaw }] = await Promise.all([
-      supabase
-        .from("cart_items")
-        .select("id, product_id, quantity, products:product_id(id, name, price, original_price, image_url, slug, category_id, stock_quantity)")
-        .eq("user_id", user.id),
-      (supabase as any)
-        .from("cart_bundles")
-        .select("id, bundle_id, quantity")
-        .eq("user_id", user.id),
-    ]);
+      const [
+        { data: itemsData, error: itemsErr },
+        { data: bundlesRaw, error: bundlesErr },
+      ] = await Promise.all([
+        supabase
+          .from("cart_items")
+          .select("id, product_id, quantity, products:product_id(id, name, price, original_price, image_url, slug, category_id, stock_quantity)")
+          .eq("user_id", user.id),
+        (supabase as any)
+          .from("cart_bundles")
+          .select("id, bundle_id, quantity")
+          .eq("user_id", user.id),
+      ]);
 
-    if (itemsData) {
-      setItems(
-        itemsData
-          .map((item: any) => ({ ...item, product: item.products }))
-          .filter((item: any) => item.product)
-      );
+      if (itemsErr || bundlesErr) {
+        toast.error("Could not load all cart items. Please refresh the page.");
+      }
+
+      if (itemsData) {
+        setItems(
+          itemsData
+            .map((item: any) => ({ ...item, product: item.products }))
+            .filter((item: any) => item.product)
+        );
+      }
+
+      if (bundlesRaw) {
+        const hydratedBundles = await hydrateBundleDetails(bundlesRaw);
+        setBundleItems(hydratedBundles);
+      }
+    } finally {
+      setLoading(false);
     }
-
-    const hydratedBundles = await hydrateBundleDetails(bundlesRaw || []);
-    setBundleItems(hydratedBundles);
-    setLoading(false);
   }, [user, fetchGuestCart, syncGuestCartToUser]);
 
   useEffect(() => {
@@ -400,10 +447,13 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    if (existing) {
-      await supabase.from("cart_items").update({ quantity: existing.quantity + quantity }).eq("id", existing.id);
-    } else {
-      await supabase.from("cart_items").insert({ user_id: user.id, product_id: productId, quantity });
+    const { error } = existing
+      ? await supabase.from("cart_items").update({ quantity: existing.quantity + quantity }).eq("id", existing.id)
+      : await supabase.from("cart_items").insert({ user_id: user.id, product_id: productId, quantity });
+
+    if (error) {
+      toast.error("Could not add item to cart. Please try again.");
+      return;
     }
     trackEvent("add_to_cart", { currency: "INR", value: (stockCheck.price || 0) * quantity, item_id: productId, quantity });
     trackActivity("add_to_cart", productId, { quantity });
@@ -418,7 +468,11 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       await fetchGuestCart();
       return;
     }
-    await supabase.from("cart_items").delete().eq("user_id", user.id).eq("product_id", productId);
+    const { error } = await supabase.from("cart_items").delete().eq("user_id", user.id).eq("product_id", productId);
+    if (error) {
+      toast.error("Could not remove item from cart. Please try again.");
+      return;
+    }
     await fetchCart();
   };
 
@@ -440,7 +494,11 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       await fetchGuestCart();
       return;
     }
-    await supabase.from("cart_items").update({ quantity }).eq("user_id", user.id).eq("product_id", productId);
+    const { error } = await supabase.from("cart_items").update({ quantity }).eq("user_id", user.id).eq("product_id", productId);
+    if (error) {
+      toast.error("Could not update item quantity. Please try again.");
+      return;
+    }
     await fetchCart();
   };
 
@@ -499,15 +557,18 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    if (existing) {
-      await (supabase as any)
-        .from("cart_bundles")
-        .update({ quantity: existing.quantity + quantity })
-        .eq("id", existing.id);
-    } else {
-      await (supabase as any)
-        .from("cart_bundles")
-        .insert({ user_id: user.id, bundle_id: bundleId, quantity });
+    const { error } = existing
+      ? await (supabase as any)
+          .from("cart_bundles")
+          .update({ quantity: existing.quantity + quantity })
+          .eq("id", existing.id)
+      : await (supabase as any)
+          .from("cart_bundles")
+          .insert({ user_id: user.id, bundle_id: bundleId, quantity });
+
+    if (error) {
+      toast.error("Could not add bundle to cart. Please try again.");
+      return;
     }
     toast.success("Bundle added to cart!");
     await fetchCart();
@@ -520,7 +581,15 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       await fetchGuestCart();
       return;
     }
-    await (supabase as any).from("cart_bundles").delete().eq("user_id", user.id).eq("bundle_id", bundleId);
+    const { error } = await (supabase as any)
+      .from("cart_bundles")
+      .delete()
+      .eq("user_id", user.id)
+      .eq("bundle_id", bundleId);
+    if (error) {
+      toast.error("Could not remove bundle from cart. Please try again.");
+      return;
+    }
     await fetchCart();
   };
 
@@ -542,11 +611,15 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       await fetchGuestCart();
       return;
     }
-    await (supabase as any)
+    const { error } = await (supabase as any)
       .from("cart_bundles")
       .update({ quantity })
       .eq("user_id", user.id)
       .eq("bundle_id", bundleId);
+    if (error) {
+      toast.error("Could not update bundle quantity. Please try again.");
+      return;
+    }
     await fetchCart();
   };
 
@@ -558,10 +631,14 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       setBundleItems([]);
       return;
     }
-    await Promise.all([
+    const [{ error: itemsErr }, { error: bundlesErr }] = await Promise.all([
       supabase.from("cart_items").delete().eq("user_id", user.id),
       (supabase as any).from("cart_bundles").delete().eq("user_id", user.id),
     ]);
+    if (itemsErr || bundlesErr) {
+      toast.error("Could not clear your cart. Please refresh.");
+      return;
+    }
     setItems([]);
     setBundleItems([]);
   };

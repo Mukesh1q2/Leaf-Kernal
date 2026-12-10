@@ -5,6 +5,7 @@ import {
   sendOrderLifecycleNotification,
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
+import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") {
@@ -130,15 +131,23 @@ serve(async (req) => {
 
       if (confirmErr) {
         console.error("[WEBHOOK] Order confirmation update failed:", confirmErr.message);
-        await notifyAdminStaffInApp({
+        const recovery = await handleStockConflictAutoRefund({
           supabase,
           orderId: existingOrder.id,
-          type: "admin_alert",
-          title: `⚠️ Webhook Order Conflict (#${existingOrder.id.slice(0, 8).toUpperCase()})`,
-          message: `Razorpay webhook captured payment ${rzpPaymentId || ""}, but confirmation failed: ${confirmErr.message}`,
+          userId: existingOrder.user_id,
+          razorpayPaymentId: rzpPaymentId,
+          orderTotal: Number(existingOrder.total) || 0,
+          loyaltyPointsRedeemed: existingOrder.loyalty_points_redeemed,
+          conflictReason: confirmErr.message || "Stock conflict on webhook confirmation",
         });
-        return new Response(JSON.stringify({ received: true, processed: false, error: confirmErr.message }), {
-          status: 500,
+        return new Response(JSON.stringify({
+          received: true,
+          processed: recovery.refunded,
+          refund_initiated: recovery.refunded,
+          refund_id: recovery.refundId || null,
+          error: confirmErr.message,
+        }), {
+          status: recovery.refunded ? 200 : 500,
           headers: { "Content-Type": "application/json" },
         });
       }

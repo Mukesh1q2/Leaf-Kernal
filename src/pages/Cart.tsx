@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -16,7 +16,15 @@ import {
   Package,
   Star,
   AlertCircle,
+  CheckCircle2,
+  AlertTriangle,
 } from "lucide-react";
+import {
+  validateAddressFields,
+  verifyDeliveryPincode,
+  normalizeIndianMobile,
+  type PincodeVerificationResult,
+} from "@/lib/pincodeService";
 import { useToast } from "@/hooks/use-toast";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -112,6 +120,74 @@ const Cart = () => {
   const [useNewAddress, setUseNewAddress] = useState(false);
   const [shippingForm, setShippingForm] = useState(emptyShippingForm);
   const [addressError, setAddressError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [pincodeStatus, setPincodeStatus] = useState<PincodeVerificationResult | null>(null);
+  const [pincodeChecking, setPincodeChecking] = useState(false);
+
+  // Checkout safety & reconciliation state
+  const checkoutInFlightRef = useRef(false);
+  const checkoutAttemptRef = useRef<{ signature: string; key: string; pendingOrderId?: string } | null>(null);
+  const [priceMismatchPrompt, setPriceMismatchPrompt] = useState<{
+    displayedPaise: number;
+    serverPaise: number;
+    subtotal?: number;
+    shipping?: number;
+    discount?: number;
+    resolve: (accepted: boolean) => void;
+  } | null>(null);
+  const [verificationRecovery, setVerificationRecovery] = useState<{
+    orderId?: string;
+    paymentId: string;
+    message: string;
+    autoRefunded?: boolean;
+    refundId?: string | null;
+  } | null>(null);
+
+  const activeAddressPincode =
+    !useNewAddress && selectedAddressId
+      ? (addresses.find((a) => a.id === selectedAddressId)?.pincode || "").replace(/\D/g, "").slice(0, 6)
+      : shippingForm.pincode.replace(/\D/g, "").slice(0, 6);
+
+  useEffect(() => {
+    let active = true;
+    if (!activeAddressPincode) {
+      setPincodeStatus(null);
+      setPincodeChecking(false);
+      return;
+    }
+    if (activeAddressPincode.length < 6) {
+      setPincodeStatus(null);
+      setPincodeChecking(false);
+      return;
+    }
+
+    setPincodeChecking(true);
+    verifyDeliveryPincode(activeAddressPincode)
+      .then((res) => {
+        if (!active) return;
+        setPincodeStatus(res);
+        if (res.available && (useNewAddress || addresses.length === 0)) {
+          setShippingForm((prev) => ({
+            ...prev,
+            city: prev.city.trim() ? prev.city : res.city || prev.city,
+            state: prev.state.trim() ? prev.state : res.state || prev.state,
+          }));
+          setFieldErrors((prev) => {
+            if (!prev.pincode) return prev;
+            const next = { ...prev };
+            delete next.pincode;
+            return next;
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setPincodeChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeAddressPincode, useNewAddress, addresses.length]);
 
   useEffect(() => {
     setFreeShippingThreshold(settings.free_shipping_threshold || 999);
@@ -278,22 +354,38 @@ const Cart = () => {
     address: Record<string, any>;
   } | null> => {
     setAddressError(null);
+    setFieldErrors({});
 
     if (!useNewAddress && selectedAddressId) {
       const selected = addresses.find((a) => a.id === selectedAddressId);
       if (selected) {
-        const cleanPin = (selected.pincode || "").replace(/\D/g, "");
-        const cleanPhone = (selected.phone || "").replace(/\D/g, "");
-        if (!selected.full_name || !selected.address_line1 || !selected.city || !selected.state || cleanPin.length !== 6 || cleanPhone.length < 10) {
-          setAddressError("Selected saved address is incomplete. Please update it or enter a complete delivery address.");
+        const errs = validateAddressFields({
+          full_name: selected.full_name,
+          phone: selected.phone,
+          address_line1: selected.address_line1,
+          city: selected.city,
+          state: selected.state,
+          pincode: selected.pincode,
+        });
+        if (Object.keys(errs).length > 0) {
+          setAddressError(`Saved address issue: ${Object.values(errs)[0]} Please edit or add a new address.`);
           return null;
         }
+        const cleanPin = (selected.pincode || "").replace(/\D/g, "").slice(0, 6);
+        const pinResult =
+          pincodeStatus?.pincode === cleanPin ? pincodeStatus : await verifyDeliveryPincode(cleanPin);
+        setPincodeStatus(pinResult);
+        if (!pinResult.available) {
+          setAddressError(pinResult.message || `PIN code ${cleanPin} is not serviceable.`);
+          return null;
+        }
+        const normalizedPhone = normalizeIndianMobile(selected.phone) || selected.phone;
         return {
           addressId: selected.id,
           address: {
             full_name: selected.full_name,
             name: selected.full_name,
-            phone: selected.phone,
+            phone: normalizedPhone,
             email: user?.email || "",
             address_line1: selected.address_line1,
             street: selected.address_line1,
@@ -307,29 +399,43 @@ const Cart = () => {
     }
 
     const full_name = shippingForm.full_name.trim();
-    const phone = shippingForm.phone.trim();
+    const rawPhone = shippingForm.phone.trim();
     const address_line1 = shippingForm.address_line1.trim();
     const address_line2 = shippingForm.address_line2.trim();
     const city = shippingForm.city.trim();
     const state = shippingForm.state.trim();
     const pincode = shippingForm.pincode.replace(/\D/g, "").slice(0, 6);
 
-    if (!full_name || !address_line1 || !city || !state) {
-      setAddressError("Please fill in your full name, street address, city, and state.");
-      return null;
-    }
-    if (phone.replace(/\D/g, "").length < 10) {
-      setAddressError("Please enter a valid 10-digit mobile number for delivery updates.");
-      return null;
-    }
-    if (!/^\d{6}$/.test(pincode)) {
-      setAddressError("Please enter a valid 6-digit Indian PIN code.");
+    const validationErrors = validateAddressFields({
+      full_name,
+      phone: rawPhone,
+      address_line1,
+      city,
+      state,
+      pincode,
+    });
+
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
+      setAddressError(Object.values(validationErrors)[0]);
       return null;
     }
 
+    const pinResult =
+      pincodeStatus?.pincode === pincode ? pincodeStatus : await verifyDeliveryPincode(pincode);
+    setPincodeStatus(pinResult);
+    if (!pinResult.available) {
+      const msg = pinResult.message || `Delivery is not available for PIN ${pincode}.`;
+      setFieldErrors({ pincode: msg });
+      setAddressError(msg);
+      return null;
+    }
+
+    const phone = normalizeIndianMobile(rawPhone) || rawPhone;
+
     let createdAddressId: string | undefined;
     if (user && shippingForm.saveToAccount) {
-      const { data: savedRow } = await supabase
+      const { data: savedRow, error: saveAddrErr } = await supabase
         .from("addresses")
         .insert({
           user_id: user.id,
@@ -346,7 +452,12 @@ const Cart = () => {
         .select("*")
         .maybeSingle();
 
-      if (savedRow) {
+      if (saveAddrErr) {
+        toast({
+          title: "Address save warning",
+          description: "Proceeding with checkout, though the address could not be saved to your profile.",
+        });
+      } else if (savedRow) {
         createdAddressId = savedRow.id;
         setAddresses((prev) => [savedRow as SavedAddress, ...prev]);
         setSelectedAddressId(savedRow.id);
@@ -371,38 +482,86 @@ const Cart = () => {
     };
   };
 
+  const releasePendingCheckout = async (orderIdToRelease?: string) => {
+    const targetId = orderIdToRelease || checkoutAttemptRef.current?.pendingOrderId;
+    if (!targetId) return;
+    if (checkoutAttemptRef.current?.pendingOrderId === targetId) {
+      checkoutAttemptRef.current.pendingOrderId = undefined;
+    }
+    try {
+      await supabase.functions.invoke("create-razorpay-order", {
+        body: { action: "release_pending", order_id: targetId },
+      });
+    } catch {
+      // Non-fatal: 15-minute reservation TTL cleans up expired reservations automatically
+    }
+  };
+
+  const requestPriceConfirmation = (
+    displayedPaise: number,
+    serverPaise: number,
+    breakdown?: { subtotal?: number; shipping?: number; discount?: number }
+  ): Promise<boolean> =>
+    new Promise((resolve) => {
+      setPriceMismatchPrompt({
+        displayedPaise,
+        serverPaise,
+        subtotal: breakdown?.subtotal,
+        shipping: breakdown?.shipping,
+        discount: breakdown?.discount,
+        resolve: (accepted: boolean) => {
+          setPriceMismatchPrompt(null);
+          resolve(accepted);
+        },
+      });
+    });
+
   const handleCheckout = async () => {
     if (!user) {
-      toast({ title: "Please sign in", description: "You need to be logged in to checkout.", variant: "destructive" });
-      navigate("/auth");
+      toast({
+        title: "Sign in required",
+        description: "Please sign in to enter your delivery address and complete checkout.",
+      });
+      navigate("/auth?next=/cart");
       return;
     }
 
-    // Client-side stock sanity check
-    for (const item of items) {
-      const stock = item.product?.stock_quantity;
-      if (stock !== null && stock !== undefined && item.quantity > stock) {
+    if (checkoutInFlightRef.current) return;
+    checkoutInFlightRef.current = true;
+    setCheckoutLoading(true);
+    setVerificationRecovery(null);
+
+    const unlockCheckout = () => {
+      checkoutInFlightRef.current = false;
+      setCheckoutLoading(false);
+    };
+
+    try {
+      // Client-side stock sanity check
+      for (const item of items) {
+        const stock = item.product?.stock_quantity;
+        if (stock !== null && stock !== undefined && item.quantity > stock) {
+          toast({
+            title: "Stock unavailable",
+            description: `Only ${Math.max(0, stock)} unit(s) of ${item.product.name} left in stock.`,
+            variant: "destructive",
+          });
+          unlockCheckout();
+          return;
+        }
+      }
+
+      const resolvedAddress = await resolveCheckoutAddress();
+      if (!resolvedAddress) {
         toast({
-          title: "Stock unavailable",
-          description: `Only ${Math.max(0, stock)} unit(s) of ${item.product.name} left in stock.`,
+          title: "Check delivery address",
+          description: "Please fix the highlighted delivery details and ensure the PIN is serviceable.",
           variant: "destructive",
         });
+        unlockCheckout();
         return;
       }
-    }
 
-    const resolvedAddress = await resolveCheckoutAddress();
-    if (!resolvedAddress) {
-      toast({
-        title: "Delivery address required",
-        description: "Please select or enter a complete delivery address before paying.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setCheckoutLoading(true);
-    try {
       emitCommerceEvent({
         eventName: "begin_checkout",
         itemCount: items.length + bundleItems.length,
@@ -412,13 +571,33 @@ const Cart = () => {
       const loaded = await loadRazorpayScript();
       if (!loaded) throw new Error("Failed to load Razorpay payment gateway");
 
+      const attemptSignature = JSON.stringify({
+        items: items.map((i) => [i.product_id, i.quantity]),
+        bundles: bundleItems.map((b) => [b.bundle_id, b.quantity]),
+        coupon: appliedCoupon?.code || "",
+        redeemPoints,
+        pincode: resolvedAddress.address.pincode,
+        line1: resolvedAddress.address.address_line1,
+      });
+
+      let previousPendingOrderId: string | undefined;
+      if (!checkoutAttemptRef.current || checkoutAttemptRef.current.signature !== attemptSignature) {
+        previousPendingOrderId = checkoutAttemptRef.current?.pendingOrderId;
+        checkoutAttemptRef.current = {
+          signature: attemptSignature,
+          key: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `chk_${Date.now()}_${Math.random()}`,
+        };
+      }
+
+      const displayedPaise = Math.round(total * 100);
       let orderId = "";
       let razorpayOrderId = "";
       let razorpayKeyId = import.meta.env.VITE_RAZORPAY_KEY_ID || "";
-      let orderAmount = Math.round(total * 100);
+      let orderAmount = displayedPaise;
       let orderCurrency = "INR";
       let userEmail: string = user.email || "";
       let userName: string = resolvedAddress.address.full_name || (user.user_metadata?.full_name as string) || "";
+      let serverBreakdown: { subtotal?: number; shipping?: number; discount?: number } | undefined;
 
       let createdSuccessfully = false;
       let edgeErrorMessage = "";
@@ -431,6 +610,8 @@ const Cart = () => {
             coupon_code: appliedCoupon?.code || undefined,
             address_id: resolvedAddress.addressId,
             address: resolvedAddress.address,
+            idempotency_key: checkoutAttemptRef.current.key,
+            previous_pending_order_id: previousPendingOrderId,
           },
         });
 
@@ -438,10 +619,18 @@ const Cart = () => {
           orderId = data.order_id;
           razorpayOrderId = data.razorpay_order_id || data.order_id;
           razorpayKeyId = data.razorpay_key_id || razorpayKeyId;
-          orderAmount = data.amount;
+          orderAmount = Number(data.amount);
           orderCurrency = data.currency || "INR";
           userEmail = data.user_email || userEmail;
           userName = data.user_name || userName;
+          serverBreakdown = {
+            subtotal: typeof data.subtotal === "number" ? data.subtotal : undefined,
+            shipping: typeof data.shipping === "number" ? data.shipping : undefined,
+            discount: typeof data.discount === "number" ? data.discount : undefined,
+          };
+          if (checkoutAttemptRef.current) {
+            checkoutAttemptRef.current.pendingOrderId = orderId;
+          }
           createdSuccessfully = true;
         } else if (data?.error) {
           throw new Error(data.error);
@@ -465,7 +654,7 @@ const Cart = () => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            amount: Math.round(total * 100),
+            amount: displayedPaise,
             currency: "INR",
             receipt: `rcpt_${Date.now()}`,
           }),
@@ -480,9 +669,36 @@ const Cart = () => {
         orderId = apiData.order_id;
         razorpayOrderId = apiData.order_id;
         razorpayKeyId = apiData.razorpay_key_id || razorpayKeyId;
-        orderAmount = apiData.amount;
+        orderAmount = Number(apiData.amount);
         orderCurrency = apiData.currency || "INR";
       }
+
+      // Reconcile server-calculated payable amount vs displayed total before opening Razorpay
+      if (Math.abs(orderAmount - displayedPaise) > 0) {
+        const accepted = await requestPriceConfirmation(displayedPaise, orderAmount, serverBreakdown);
+        if (!accepted) {
+          await releasePendingCheckout(orderId);
+          toast({
+            title: "Checkout paused",
+            description: "Order total changed on server. Please review your cart summary.",
+          });
+          unlockCheckout();
+          return;
+        }
+      }
+
+      const itemsSummary = [
+        ...items.map((i) => ({
+          name: i.product.name,
+          quantity: i.quantity,
+          price: i.product.price,
+        })),
+        ...bundleItems.map((b) => ({
+          name: b.bundle.name,
+          quantity: b.quantity,
+          price: b.bundle.bundle_price,
+        })),
+      ];
 
       // 3. Open Razorpay modal with order_id
       const options = {
@@ -502,6 +718,11 @@ const Cart = () => {
           try {
             let verified = false;
             let verifyErrorMsg = "";
+            let emailDispatched: boolean | null = null;
+            let emailErrorMsg: string | null = null;
+            let autoRefunded = false;
+            let refundId: string | null = null;
+
             try {
               const { data: verifyData, error: verifyError } = await supabase.functions.invoke("verify-razorpay-payment", {
                 body: {
@@ -513,16 +734,36 @@ const Cart = () => {
               });
               if (!verifyError && verifyData?.success) {
                 verified = true;
+                if (typeof verifyData.email_dispatched === "boolean") {
+                  emailDispatched = verifyData.email_dispatched;
+                }
+                if (verifyData.email_results?.customer?.error) {
+                  emailErrorMsg = verifyData.email_results.customer.error;
+                }
               } else {
+                autoRefunded = Boolean(verifyData?.refund_initiated);
+                refundId = verifyData?.refund_id || null;
                 verifyErrorMsg = verifyData?.error || verifyError?.message || "";
               }
             } catch (vErr: any) {
               verifyErrorMsg = vErr?.message || "";
             }
 
-            if (!verified) {
+            if (!verified && !autoRefunded) {
               if (!import.meta.env.DEV) {
-                throw new Error(verifyErrorMsg || "Payment verification failed. Please contact support with your payment ID.");
+                setVerificationRecovery({
+                  orderId,
+                  paymentId: response.razorpay_payment_id,
+                  message:
+                    verifyErrorMsg ||
+                    "Your payment was received by Razorpay, but live verification is temporarily delayed. Our payment webhook will finalize your order automatically within a few minutes.",
+                });
+                toast({
+                  title: "Verification delayed",
+                  description: `Payment ${response.razorpay_payment_id} captured. Please keep your payment reference shown on screen.`,
+                  variant: "destructive",
+                });
+                return;
               }
               const vRes = await fetch("/api/verify-payment", {
                 method: "POST",
@@ -541,6 +782,26 @@ const Cart = () => {
               }
             }
 
+            if (autoRefunded) {
+              setVerificationRecovery({
+                orderId,
+                paymentId: response.razorpay_payment_id,
+                autoRefunded: true,
+                refundId,
+                message:
+                  verifyErrorMsg ||
+                  `An item sold out just before confirmation. Automatic refund${refundId ? ` (${refundId})` : ""} has been initiated to your payment method.`,
+              });
+              toast({
+                title: "Automatic Refund Initiated",
+                description: verifyErrorMsg || "Stock ran out during confirmation; a full refund has been initiated.",
+                variant: "destructive",
+              });
+              return;
+            }
+
+            checkoutAttemptRef.current = null;
+
             emitCommerceEvent({
               eventName: "purchase",
               orderId,
@@ -551,36 +812,58 @@ const Cart = () => {
             await clearCart();
             toast({
               title: "Payment Successful!",
-              description: `Transaction ID: ${response.razorpay_payment_id}. Your order confirmation has been sent.`,
+              description:
+                emailDispatched === true
+                  ? `Transaction ID: ${response.razorpay_payment_id}. Order confirmation email sent.`
+                  : emailDispatched === false
+                  ? `Transaction ID: ${response.razorpay_payment_id}. Order confirmed! Email delivery is pending; view full details on the confirmation page.`
+                  : `Transaction ID: ${response.razorpay_payment_id}. Your order is confirmed!`,
             });
-            navigate("/checkout/success");
+            navigate(`/checkout/success?orderId=${encodeURIComponent(orderId)}`, {
+              state: {
+                orderId,
+                paymentId: response.razorpay_payment_id,
+                total: Number(orderAmount) / 100,
+                address: resolvedAddress.address,
+                itemsSummary,
+                emailDispatched,
+                emailError: emailErrorMsg,
+              },
+            });
           } catch (e: any) {
+            setVerificationRecovery({
+              orderId,
+              paymentId: response.razorpay_payment_id || "",
+              message: e.message || "Payment verification failed. Contact support with your payment reference.",
+            });
             toast({ title: "Payment verification failed", description: e.message, variant: "destructive" });
           } finally {
-            setCheckoutLoading(false);
+            unlockCheckout();
           }
         },
         modal: {
           ondismiss: () => {
-            setCheckoutLoading(false);
-            toast({ title: "Payment cancelled", description: "You can try again anytime." });
+            void releasePendingCheckout(orderId);
+            unlockCheckout();
+            toast({ title: "Payment cancelled", description: "Reserved items were released. You can try again anytime." });
           },
         },
       };
 
       const rzp = new window.Razorpay(options);
       rzp.on("payment.failed", (response: any) => {
+        void releasePendingCheckout(orderId);
         toast({
           title: "Payment failed",
           description: response.error?.description || "Payment could not be completed. Please try again.",
           variant: "destructive",
         });
-        setCheckoutLoading(false);
+        unlockCheckout();
       });
       rzp.open();
     } catch (e: any) {
       toast({ title: "Checkout failed", description: e.message, variant: "destructive" });
-      setCheckoutLoading(false);
+      unlockCheckout();
     }
   };
 
@@ -766,8 +1049,46 @@ const Cart = () => {
                   )}
                 </div>
 
+                {verificationRecovery && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm"
+                  >
+                    <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="font-semibold text-foreground">
+                        {verificationRecovery.autoRefunded
+                          ? "Automatic Refund Initiated"
+                          : "Payment Reference Saved — Confirmation Pending"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{verificationRecovery.message}</p>
+                      <div className="flex flex-wrap gap-3 text-xs font-mono text-foreground pt-1">
+                        {verificationRecovery.paymentId && <span>Payment ID: {verificationRecovery.paymentId}</span>}
+                        {verificationRecovery.orderId && <span>Order Ref: {verificationRecovery.orderId.slice(0, 8)}</span>}
+                        {verificationRecovery.refundId && <span>Refund ID: {verificationRecovery.refundId}</span>}
+                      </div>
+                      {verificationRecovery.orderId && (
+                        <div className="flex flex-wrap gap-3 pt-1">
+                          <Link
+                            to={`/track/${verificationRecovery.orderId}`}
+                            className="text-xs font-semibold text-primary hover:underline"
+                          >
+                            Track Order Status
+                          </Link>
+                          <Link to="/account" className="text-xs font-semibold text-primary hover:underline">
+                            View Orders in Account
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {addressError && (
-                  <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive"
+                  >
                     <AlertCircle size={15} className="shrink-0 mt-0.5" />
                     <span>{addressError}</span>
                   </div>
@@ -775,10 +1096,10 @@ const Cart = () => {
 
                 {!user ? (
                   <p className="text-sm text-muted-foreground">
-                    <Link to="/auth" className="text-primary font-semibold hover:underline">
+                    <Link to="/auth?next=/cart" className="text-primary font-semibold hover:underline">
                       Sign in
                     </Link>{" "}
-                    to select a saved delivery address or enter your shipping details at checkout.
+                    to enter a delivery address or choose a saved address before checkout. Your cart items will stay saved while you sign in.
                   </p>
                 ) : addressesLoading ? (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
@@ -795,6 +1116,7 @@ const Cart = () => {
                           onClick={() => {
                             setSelectedAddressId(addr.id);
                             setAddressError(null);
+                            setFieldErrors({});
                           }}
                           className={`text-left p-3.5 rounded-lg border transition-colors ${
                             active ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-primary/40"
@@ -829,11 +1151,23 @@ const Cart = () => {
                       <input
                         id="ship-name"
                         type="text"
+                        autoComplete="name"
+                        aria-invalid={Boolean(fieldErrors.full_name)}
                         value={shippingForm.full_name}
-                        onChange={(e) => setShippingForm((p) => ({ ...p, full_name: e.target.value }))}
+                        onChange={(e) => {
+                          setShippingForm((p) => ({ ...p, full_name: e.target.value }));
+                          setFieldErrors((f) => {
+                            const next = { ...f };
+                            delete next.full_name;
+                            return next;
+                          });
+                        }}
                         placeholder="Recipient full name"
-                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                          fieldErrors.full_name ? "border-destructive focus:outline-destructive" : "border-border"
+                        }`}
                       />
+                      {fieldErrors.full_name && <p className="text-[11px] text-destructive mt-1">{fieldErrors.full_name}</p>}
                     </div>
                     <div>
                       <label htmlFor="ship-phone" className="block text-xs font-medium text-foreground mb-1">
@@ -842,11 +1176,24 @@ const Cart = () => {
                       <input
                         id="ship-phone"
                         type="tel"
+                        inputMode="numeric"
+                        autoComplete="tel"
+                        aria-invalid={Boolean(fieldErrors.phone)}
                         value={shippingForm.phone}
-                        onChange={(e) => setShippingForm((p) => ({ ...p, phone: e.target.value }))}
-                        placeholder="10-digit mobile number"
-                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                        onChange={(e) => {
+                          setShippingForm((p) => ({ ...p, phone: e.target.value }));
+                          setFieldErrors((f) => {
+                            const next = { ...f };
+                            delete next.phone;
+                            return next;
+                          });
+                        }}
+                        placeholder="10-digit mobile (6-9XXXXXXXXX)"
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                          fieldErrors.phone ? "border-destructive focus:outline-destructive" : "border-border"
+                        }`}
                       />
+                      {fieldErrors.phone && <p className="text-[11px] text-destructive mt-1">{fieldErrors.phone}</p>}
                     </div>
                     <div className="sm:col-span-2">
                       <label htmlFor="ship-line1" className="block text-xs font-medium text-foreground mb-1">
@@ -855,11 +1202,25 @@ const Cart = () => {
                       <input
                         id="ship-line1"
                         type="text"
+                        autoComplete="street-address"
+                        aria-invalid={Boolean(fieldErrors.address_line1)}
                         value={shippingForm.address_line1}
-                        onChange={(e) => setShippingForm((p) => ({ ...p, address_line1: e.target.value }))}
+                        onChange={(e) => {
+                          setShippingForm((p) => ({ ...p, address_line1: e.target.value }));
+                          setFieldErrors((f) => {
+                            const next = { ...f };
+                            delete next.address_line1;
+                            return next;
+                          });
+                        }}
                         placeholder="House/Flat No., Building, Street"
-                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                          fieldErrors.address_line1 ? "border-destructive focus:outline-destructive" : "border-border"
+                        }`}
                       />
+                      {fieldErrors.address_line1 && (
+                        <p className="text-[11px] text-destructive mt-1">{fieldErrors.address_line1}</p>
+                      )}
                     </div>
                     <div className="sm:col-span-2">
                       <label htmlFor="ship-line2" className="block text-xs font-medium text-foreground mb-1">
@@ -881,11 +1242,23 @@ const Cart = () => {
                       <input
                         id="ship-city"
                         type="text"
+                        autoComplete="address-level2"
+                        aria-invalid={Boolean(fieldErrors.city)}
                         value={shippingForm.city}
-                        onChange={(e) => setShippingForm((p) => ({ ...p, city: e.target.value }))}
+                        onChange={(e) => {
+                          setShippingForm((p) => ({ ...p, city: e.target.value }));
+                          setFieldErrors((f) => {
+                            const next = { ...f };
+                            delete next.city;
+                            return next;
+                          });
+                        }}
                         placeholder="City"
-                        className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                          fieldErrors.city ? "border-destructive focus:outline-destructive" : "border-border"
+                        }`}
                       />
+                      {fieldErrors.city && <p className="text-[11px] text-destructive mt-1">{fieldErrors.city}</p>}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -895,11 +1268,23 @@ const Cart = () => {
                         <input
                           id="ship-state"
                           type="text"
+                          autoComplete="address-level1"
+                          aria-invalid={Boolean(fieldErrors.state)}
                           value={shippingForm.state}
-                          onChange={(e) => setShippingForm((p) => ({ ...p, state: e.target.value }))}
+                          onChange={(e) => {
+                            setShippingForm((p) => ({ ...p, state: e.target.value }));
+                            setFieldErrors((f) => {
+                              const next = { ...f };
+                              delete next.state;
+                              return next;
+                            });
+                          }}
                           placeholder="State"
-                          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                            fieldErrors.state ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                         />
+                        {fieldErrors.state && <p className="text-[11px] text-destructive mt-1">{fieldErrors.state}</p>}
                       </div>
                       <div>
                         <label htmlFor="ship-pincode" className="block text-xs font-medium text-foreground mb-1">
@@ -908,12 +1293,28 @@ const Cart = () => {
                         <input
                           id="ship-pincode"
                           type="text"
+                          inputMode="numeric"
+                          autoComplete="postal-code"
                           maxLength={6}
+                          aria-invalid={Boolean(fieldErrors.pincode)}
                           value={shippingForm.pincode}
-                          onChange={(e) => setShippingForm((p) => ({ ...p, pincode: e.target.value.replace(/\D/g, "") }))}
+                          onChange={(e) => {
+                            setShippingForm((p) => ({
+                              ...p,
+                              pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
+                            }));
+                            setFieldErrors((f) => {
+                              const next = { ...f };
+                              delete next.pincode;
+                              return next;
+                            });
+                          }}
                           placeholder="6-digit PIN"
-                          className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
+                            fieldErrors.pincode ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                         />
+                        {fieldErrors.pincode && <p className="text-[11px] text-destructive mt-1">{fieldErrors.pincode}</p>}
                       </div>
                     </div>
                     <div className="sm:col-span-2 flex items-center gap-2 pt-1">
@@ -928,6 +1329,50 @@ const Cart = () => {
                         Save this address to my account for faster checkout
                       </label>
                     </div>
+                  </div>
+                )}
+
+                {user && (pincodeChecking || pincodeStatus) && (
+                  <div
+                    className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
+                      pincodeChecking
+                        ? "bg-muted border-border text-muted-foreground"
+                        : pincodeStatus?.source === "invalid" || !pincodeStatus?.available
+                        ? "bg-destructive/10 border-destructive/20 text-destructive"
+                        : pincodeStatus?.isEstimate
+                        ? "bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300"
+                        : "bg-primary/10 border-primary/20 text-primary"
+                    }`}
+                  >
+                    {pincodeChecking ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin shrink-0 mt-0.5" />
+                        <span>Checking delivery serviceability for PIN {activeAddressPincode}...</span>
+                      </>
+                    ) : pincodeStatus?.source === "invalid" || !pincodeStatus?.available ? (
+                      <>
+                        <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                        <span>{pincodeStatus?.message || `PIN ${activeAddressPincode} is not serviceable.`}</span>
+                      </>
+                    ) : pincodeStatus?.isEstimate ? (
+                      <>
+                        <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Estimated zone delivery:</strong>{" "}
+                          {pincodeStatus.message ||
+                            `Zone ${pincodeStatus.state || "India"} (~${pincodeStatus.estimated_days || 5} business days)`}
+                          . Final courier serviceability is confirmed at dispatch.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={14} className="shrink-0 mt-0.5" />
+                        <span>
+                          Delivery available to {pincodeStatus?.city}, {pincodeStatus?.state} (Est.{" "}
+                          {pincodeStatus?.estimated_days || 3}–{(pincodeStatus?.estimated_days || 3) + 2} days).
+                        </span>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1114,13 +1559,23 @@ const Cart = () => {
               <button
                 type="button"
                 onClick={handleCheckout}
-                disabled={checkoutLoading}
+                disabled={
+                  checkoutLoading ||
+                  Boolean(
+                    user &&
+                      activeAddressPincode.length === 6 &&
+                      pincodeStatus &&
+                      !pincodeStatus.available
+                  )
+                }
                 className="w-full mt-6 py-3.5 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {checkoutLoading ? (
                   <>
                     <Loader2 size={16} className="animate-spin" /> Processing...
                   </>
+                ) : !user ? (
+                  "Sign in to Checkout"
                 ) : (
                   "Pay with Razorpay"
                 )}
@@ -1139,6 +1594,72 @@ const Cart = () => {
           </div>
         )}
       </main>
+      {priceMismatchPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="price-reconcile-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="bg-background border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
+              <div>
+                <h3 id="price-reconcile-title" className="font-heading font-semibold text-base text-foreground">
+                  Confirm Updated Order Total
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Server pricing or shipping rules updated your payable total before opening Razorpay.
+                </p>
+              </div>
+            </div>
+            <div className="bg-muted rounded-xl p-3.5 text-sm space-y-1.5">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Previously shown</span>
+                <span className="line-through">₹{(priceMismatchPrompt.displayedPaise / 100).toFixed(2)}</span>
+              </div>
+              {typeof priceMismatchPrompt.subtotal === "number" && (
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>Verified Subtotal</span>
+                  <span>₹{priceMismatchPrompt.subtotal.toFixed(2)}</span>
+                </div>
+              )}
+              {typeof priceMismatchPrompt.shipping === "number" && (
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>Verified Shipping</span>
+                  <span>{priceMismatchPrompt.shipping === 0 ? "Free" : `₹${priceMismatchPrompt.shipping.toFixed(2)}`}</span>
+                </div>
+              )}
+              {typeof priceMismatchPrompt.discount === "number" && priceMismatchPrompt.discount > 0 && (
+                <div className="flex justify-between text-xs text-primary">
+                  <span>Verified Discounts</span>
+                  <span>-₹{priceMismatchPrompt.discount.toFixed(2)}</span>
+                </div>
+              )}
+              <div className="flex justify-between font-bold text-foreground pt-2 border-t border-border">
+                <span>New Payable Total</span>
+                <span>₹{(priceMismatchPrompt.serverPaise / 100).toFixed(2)}</span>
+              </div>
+            </div>
+            <div className="flex gap-2 justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => priceMismatchPrompt.resolve(false)}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-border hover:bg-muted transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => priceMismatchPrompt.resolve(true)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-forest-light transition-colors"
+              >
+                Accept ₹{(priceMismatchPrompt.serverPaise / 100).toFixed(2)} &amp; Pay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <Footer />
     </div>
   );
