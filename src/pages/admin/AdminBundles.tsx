@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,10 +12,13 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Package, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { validateBundleInput, generateSlug } from "@/lib/cmsValidation";
+import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
 const AdminBundles = () => {
   const [bundles, setBundles] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", slug: "", description: "", image_url: "", bundle_price: "", is_active: true });
@@ -29,18 +32,24 @@ const AdminBundles = () => {
   });
   const { toast } = useToast();
 
-  const fetchAll = async () => {
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     const [{ data: b, error: bErr }, { data: p, error: pErr }] = await Promise.all([
       supabase.from("product_bundles").select("*").order("created_at", { ascending: false }),
       supabase.from("products").select("id, name, price, image_url").eq("is_active", true),
     ]);
-    if (bErr) toast({ title: "Failed to load bundles", description: bErr.message, variant: "destructive" });
+    if (bErr) {
+      setLoadError(bErr.message || "Failed to load bundles.");
+      toast({ title: "Failed to load bundles", description: bErr.message, variant: "destructive" });
+    }
     if (pErr) toast({ title: "Failed to load products", description: pErr.message, variant: "destructive" });
     setBundles(b || []);
     setProducts(p || []);
-  };
+    setLoading(false);
+  }, [toast]);
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { void fetchAll(); }, [fetchAll]);
 
   const openNew = () => {
     setEditId(null);
@@ -172,6 +181,7 @@ const AdminBundles = () => {
         <h2 className="text-2xl font-heading font-bold text-foreground">Product Bundles</h2>
         <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> New Bundle</Button>
       </div>
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchAll} />}
       <Card>
         <CardContent className="p-0">
           <Table>
@@ -186,10 +196,11 @@ const AdminBundles = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {bundles.length === 0 && (
+              {loading ? (
+                <AdminTableLoadingRows colSpan={6} />
+              ) : bundles.length === 0 ? (
                 <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No bundles yet</TableCell></TableRow>
-              )}
-              {bundles.map(b => (
+              ) : bundles.map(b => (
                 <TableRow key={b.id}>
                   <TableCell className="font-medium flex items-center gap-2"><Package className="h-4 w-4 text-primary" />{b.name}</TableCell>
                   <TableCell>₹{Number(b.original_total).toFixed(0)}</TableCell>

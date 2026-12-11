@@ -3,7 +3,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { WishlistProvider } from "@/contexts/WishlistContext";
@@ -113,7 +113,7 @@ const StorefrontShell = () => {
   );
 
   useEffect(() => {
-    if (!settings.maintenance_mode || !user) {
+    if (!settings.maintenance_mode || !user?.id) {
       setIsStaff(false);
       return;
     }
@@ -124,7 +124,7 @@ const StorefrontShell = () => {
     return () => {
       mounted = false;
     };
-  }, [settings.maintenance_mode, user]);
+  }, [settings.maintenance_mode, user?.id]);
 
   if (settings.maintenance_mode && !isExemptRoute && !isStaff) {
     return (
@@ -169,6 +169,7 @@ const StorefrontShell = () => {
           <Route path="/" element={<Index />} />
           <Route path="/shop" element={<Shop />} />
           <Route path="/bundles" element={<Bundles />} />
+          <Route path="/combos" element={<Navigate to="/bundles" replace />} />
           <Route path="/product/:slug" element={<ProductDetail />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/wishlist" element={<Wishlist />} />
@@ -178,8 +179,10 @@ const StorefrontShell = () => {
           <Route path="/account" element={<Account />} />
           <Route path="/about" element={<About />} />
           <Route path="/blog" element={<Blog />} />
+          <Route path="/blogs" element={<Navigate to="/blog" replace />} />
           <Route path="/blog/:slug" element={<BlogPost />} />
           <Route path="/faq" element={<FAQ />} />
+          <Route path="/faqs" element={<Navigate to="/faq" replace />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/checkout/success" element={<CheckoutSuccess />} />
           <Route path="/checkout/cancel" element={<CheckoutCancel />} />

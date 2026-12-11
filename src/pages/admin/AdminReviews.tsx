@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -7,28 +7,36 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { Check, X, Star, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
 const AdminReviews = () => {
   const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const { toast } = useToast();
 
-  const fetchReviews = async () => {
+  const fetchReviews = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase.from("reviews").select("*, products(name)").order("created_at", { ascending: false });
+    setLoadError(null);
+    const { data, error } = await supabase
+      .from("reviews")
+      .select("*, products(name)")
+      .order("created_at", { ascending: false })
+      .limit(200);
     if (error) {
+      setLoadError(error.message || "Failed to load reviews.");
       toast({ title: "Failed to load reviews", description: error.message, variant: "destructive" });
       setLoading(false);
       return;
     }
     setReviews(data || []);
     setLoading(false);
-  };
+  }, [toast]);
 
-  useEffect(() => { fetchReviews(); }, []);
+  useEffect(() => { void fetchReviews(); }, [fetchReviews]);
 
   const updateStatus = async (id: string, is_approved: boolean) => {
     const { error } = await supabase.from("reviews").update({ is_approved }).eq("id", id);
@@ -71,6 +79,7 @@ const AdminReviews = () => {
           </SelectContent>
         </Select>
       </div>
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchReviews} />}
       <Card>
         <CardContent className="p-0 overflow-x-auto">
           <Table>
@@ -86,7 +95,7 @@ const AdminReviews = () => {
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Loading reviews...</TableCell></TableRow>
+                <AdminTableLoadingRows colSpan={6} />
               ) : filtered.length === 0 && (
                 <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No reviews found</TableCell></TableRow>
               )}

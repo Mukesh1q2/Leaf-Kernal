@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Users, Shield, UserPlus, Trash2, Loader2, Crown, AlertTriangle } from "lucide-react";
 import type { Database } from "@/integrations/supabase/types";
 import { useCmsAuth } from "@/components/admin/AdminLayout";
+import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 
@@ -64,6 +65,7 @@ const AdminUsers = () => {
   const { isMaster } = useCmsAuth();
   const [users, setUsers] = useState<UserWithRoles[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
@@ -79,13 +81,17 @@ const AdminUsers = () => {
   } | null>(null);
   const [revoking, setRevoking] = useState(false);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      // Get all profiles
-      const { data: profiles } = await supabase.from("profiles").select("user_id, full_name, phone");
-      // Get all roles including primary key id and is_master
-      const { data: roles } = await supabase.from("user_roles").select("id, user_id, role, is_master");
+      const [{ data: profiles, error: pErr }, { data: roles, error: rErr }] = await Promise.all([
+        supabase.from("profiles").select("user_id, full_name, phone").limit(1000),
+        supabase.from("user_roles").select("id, user_id, role, is_master").limit(1000),
+      ]);
+
+      if (pErr) throw pErr;
+      if (rErr) throw rErr;
 
       if (!profiles) {
         setLoading(false);
@@ -128,6 +134,7 @@ const AdminUsers = () => {
 
       setUsers(merged);
     } catch (err: any) {
+      setLoadError(err?.message || "Failed to load roles.");
       toast({
         title: "Error loading team",
         description: err?.message || "Failed to load roles.",
@@ -136,11 +143,11 @@ const AdminUsers = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    void fetchUsers();
+  }, [fetchUsers]);
 
   const addRoleToUser = async () => {
     if (!selectedUserId.trim()) return;
@@ -308,6 +315,7 @@ const AdminUsers = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchUsers} />}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-heading font-bold text-foreground flex items-center gap-2">

@@ -11,6 +11,7 @@ import { SEOHead } from "@/components/SEOHead";
 import ProductImage from "@/components/ProductImage";
 import ProductCouponBadge from "@/components/ProductCouponBadge";
 import { fetchStorefrontPromotions, isOfferEligibleForProduct, type StorefrontCoupon } from "@/lib/couponPromotions";
+import { filterActiveStorefrontConcerns, isRetiredHealthConcern } from "@/lib/wellnessConcerns";
 
 interface Product {
   id: string;
@@ -65,7 +66,11 @@ const Shop = () => {
   useEffect(() => {
     const concern = searchParams.get("concern");
     const category = searchParams.get("category");
-    if (concern) setSelectedConcern(concern);
+    if (concern && isRetiredHealthConcern({ slug: concern, name: concern })) {
+      setSelectedConcern(null);
+    } else if (concern) {
+      setSelectedConcern(concern);
+    }
     if (category) setSelectedCategory(category);
   }, [searchParams]);
 
@@ -98,7 +103,7 @@ const Shop = () => {
       }
       setProducts(prods || []);
       setCategories(cats || []);
-      setConcerns(cons || []);
+      setConcerns(filterActiveStorefrontConcerns(cons || []));
       setPromotions(activePromos || []);
 
       const now = new Date();
@@ -126,17 +131,31 @@ const Shop = () => {
       setConcernProductIds(null);
       return;
     }
+    if (isRetiredHealthConcern({ slug: selectedConcern, name: selectedConcern })) {
+      setSelectedConcern(null);
+      setConcernProductIds(null);
+      return;
+    }
     const matched = concerns.find(c => c.id === selectedConcern || c.slug === selectedConcern);
-    const targetConcernId = matched ? matched.id : selectedConcern;
+    if (!matched) {
+      if (!loading) {
+        setConcernProductIds(null);
+      }
+      return;
+    }
     const fetchConcernProducts = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("product_health_concerns")
         .select("product_id")
-        .eq("concern_id", targetConcernId);
+        .eq("concern_id", matched.id);
+      if (error) {
+        setConcernProductIds(null);
+        return;
+      }
       setConcernProductIds(new Set((data || []).map(d => d.product_id)));
     };
     fetchConcernProducts();
-  }, [selectedConcern, concerns]);
+  }, [selectedConcern, concerns, loading]);
 
   // Build child-category map for hierarchy match
   const childMap = new Map<string, string[]>();

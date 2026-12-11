@@ -24,39 +24,55 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const tryClaimPendingReferral = async () => {
       if (typeof window === "undefined") return;
       const pendingCode = sessionStorage.getItem("lk_referral_code");
       if (pendingCode) {
+        sessionStorage.removeItem("lk_referral_code");
         try {
           await supabase.rpc("claim_referral", { p_code: pendingCode });
         } catch {
           // Ignore silently if already claimed or invalid
-        } finally {
-          sessionStorage.removeItem("lk_referral_code");
         }
       }
     };
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        tryClaimPendingReferral();
+    const applySession = (nextSession: Session | null) => {
+      if (!active) return;
+      setSession(nextSession);
+      const nextUser = nextSession?.user ?? null;
+      setUser((prev) => {
+        if (!prev && !nextUser) return prev;
+        if (
+          prev &&
+          nextUser &&
+          prev.id === nextUser.id &&
+          prev.email === nextUser.email &&
+          prev.updated_at === nextUser.updated_at
+        ) {
+          return prev;
+        }
+        return nextUser;
+      });
+      if (nextUser) {
+        void tryClaimPendingReferral();
       }
       setLoading(false);
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      applySession(nextSession);
     });
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        tryClaimPendingReferral();
-      }
-      setLoading(false);
+    supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
+      applySession(initialSession);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signOut = async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,6 +11,11 @@ import { format } from "date-fns";
 import { FileText, Search, RefreshCw, Mail, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import GSTInvoice from "@/components/GSTInvoice";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
+
+const ORDERS_PAGE_SIZE = 25;
+const ORDER_LIST_COLUMNS =
+  "id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, stripe_session_id, coupon_code, created_at, customer_email_status, customer_email_sent_at, customer_email_error, admin_email_status, admin_email_sent_at, admin_email_error";
 
 const statuses = ["pending", "confirmed", "shipped", "delivered", "cancelled", "refunded"];
 
@@ -24,8 +29,11 @@ const STATUS_TO_LIFECYCLE_EMAIL: Record<string, string> = {
 const AdminOrders = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [emailDetailOrder, setEmailDetailOrder] = useState<any | null>(null);
   const [confirmTransition, setConfirmTransition] = useState<{
@@ -37,37 +45,70 @@ const AdminOrders = () => {
   const [invoiceItems, setInvoiceItems] = useState<any[]>([]);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const { toast } = useToast();
+  const debounceTimerRef = useRef<number | undefined>();
 
-  const fetchOrders = async () => {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false });
-    if (error) {
-      toast({ title: "Failed to load orders", description: error.message, variant: "destructive" });
+  const hasSearch = search.trim().length > 0;
+
+  const fetchOrders = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setLoadError(null);
+    try {
+      let query = supabase
+        .from("orders")
+        .select(ORDER_LIST_COLUMNS, { count: "exact" })
+        .order("created_at", { ascending: false });
+
+      if (filter !== "all") {
+        query = query.eq("status", filter);
+      }
+
+      if (hasSearch) {
+        query = query.limit(250);
+      } else {
+        const from = page * ORDERS_PAGE_SIZE;
+        const to = from + ORDERS_PAGE_SIZE - 1;
+        query = query.range(from, to);
+      }
+
+      const { data, count, error } = await query;
+      if (error) {
+        setLoadError(error.message || "Failed to load orders.");
+        if (!silent) toast({ title: "Failed to load orders", description: error.message, variant: "destructive" });
+        return;
+      }
+      setOrders(data || []);
+      setTotalCount(count ?? (data || []).length);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load orders.");
+    } finally {
+      if (!silent) setLoading(false);
     }
-    setOrders(data || []);
-    setLoading(false);
-  };
+  }, [filter, page, hasSearch, toast]);
 
   useEffect(() => {
-    fetchOrders();
+    void fetchOrders();
+  }, [fetchOrders]);
 
+  useEffect(() => {
     const channel = supabase
       .channel("admin-orders-realtime")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
         () => {
-          fetchOrders();
+          if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = window.setTimeout(() => {
+            void fetchOrders(true);
+          }, 500);
         }
       )
       .subscribe();
 
     return () => {
+      if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [fetchOrders]);
 
   const executeStatusUpdate = async (order: any, newStatus: string) => {
     const id = order.id;
@@ -153,7 +194,10 @@ const AdminOrders = () => {
   };
 
   const viewInvoice = async (order: any) => {
-    const { data } = await supabase.from("order_items").select("*").eq("order_id", order.id);
+    const { data } = await supabase
+      .from("order_items")
+      .select("id, order_id, product_id, product_name, price, quantity")
+      .eq("order_id", order.id);
     setInvoiceOrder(order);
     setInvoiceItems(data || []);
     setInvoiceOpen(true);
@@ -196,7 +240,13 @@ const AdminOrders = () => {
               className="pl-9 w-full sm:w-64"
             />
           </div>
-          <Select value={filter} onValueChange={setFilter}>
+          <Select
+            value={filter}
+            onValueChange={(val) => {
+              setFilter(val);
+              setPage(0);
+            }}
+          >
             <SelectTrigger className="w-full sm:w-40">
               <SelectValue />
             </SelectTrigger>
@@ -211,6 +261,8 @@ const AdminOrders = () => {
           </Select>
         </div>
       </div>
+
+      {loadError && <AdminErrorBanner message={loadError} onRetry={() => fetchOrders()} />}
 
       <Card>
         <CardContent className="p-0 overflow-x-auto">
@@ -229,11 +281,7 @@ const AdminOrders = () => {
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                    Loading orders...
-                  </TableCell>
-                </TableRow>
+                <AdminTableLoadingRows colSpan={8} />
               ) : (
                 filtered.map((o) => {
                   const cust = getCustomerSummary(o);
@@ -363,6 +411,15 @@ const AdminOrders = () => {
               )}
             </TableBody>
           </Table>
+          {!hasSearch && (
+            <AdminPaginationBar
+              page={page}
+              pageSize={ORDERS_PAGE_SIZE}
+              totalCount={totalCount}
+              onPageChange={setPage}
+              loading={loading}
+            />
+          )}
         </CardContent>
       </Card>
 

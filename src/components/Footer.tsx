@@ -4,6 +4,7 @@ import { Instagram, Facebook, Twitter, Youtube } from "lucide-react";
 import logoWhite from "@/assets/logo-white.png";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
+import { filterActiveStorefrontConcerns } from "@/lib/wellnessConcerns";
 
 const Footer = () => {
   const { settings } = useStoreSettings();
@@ -24,7 +25,8 @@ const Footer = () => {
             setCategories(cats.map((c) => ({ label: c.name, to: `/shop?category=${c.slug}` })));
           }
           if (cons && cons.length > 0) {
-            setConcerns(cons.map((c) => ({ label: c.name, to: `/shop?concern=${c.slug}` })));
+            const activeCons = filterActiveStorefrontConcerns(cons).slice(0, 6);
+            setConcerns(activeCons.map((c) => ({ label: c.name, to: `/shop?concern=${c.slug}` })));
           }
         }
       } catch (err) {
@@ -44,29 +46,14 @@ const Footer = () => {
     { Icon: Youtube, url: settings.youtube_url, label: "YouTube" },
   ];
 
-  const defaultCategoryLinks = [
-    { label: "Powders", to: "/shop?category=powders" },
-    { label: "Capsules", to: "/shop?category=capsules" },
-    { label: "Oils & Ghee", to: "/shop?category=oils-ghee" },
-    { label: "Seeds & Grains", to: "/shop?category=seeds-grains" },
-    { label: "Teas & Infusions", to: "/shop?category=teas-infusions" },
-  ];
-
-  const defaultConcernLinks = [
-    { label: "Gut Care", to: "/shop?concern=gut-care" },
-    { label: "Immunity", to: "/shop?concern=immunity" },
-    { label: "Heart Care", to: "/shop?concern=heart-care" },
-    { label: "Joint Care", to: "/shop?concern=joint-care" },
-    { label: "Sleep Care", to: "/shop?concern=sleep-care" },
-    { label: "Skin & Hair", to: "/shop?concern=skin-hair" },
-  ];
-
   const shopLinks = [
-    ...(categories.length > 0 ? categories : defaultCategoryLinks),
+    ...(categories.length > 0
+      ? categories
+      : [{ label: "All Superfoods", to: "/shop" }]),
     { label: "Bundles & Combos", to: "/bundles" },
   ];
 
-  const healthConcernLinks = concerns.length > 0 ? concerns : defaultConcernLinks;
+  const healthConcernLinks = concerns;
 
   const companyLinks = [
     { label: "About Us", to: "/about" },
@@ -133,18 +120,20 @@ const Footer = () => {
             </ul>
           </div>
 
-          <div>
-            <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Health Concerns</h4>
-            <ul className="space-y-2.5">
-              {healthConcernLinks.map((link) => (
-                <li key={link.label}>
-                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
-                    {link.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {healthConcernLinks.length > 0 && (
+            <div>
+              <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Health Concerns</h4>
+              <ul className="space-y-2.5">
+                {healthConcernLinks.map((link) => (
+                  <li key={link.label}>
+                    <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
+                      {link.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div>
             <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Company</h4>

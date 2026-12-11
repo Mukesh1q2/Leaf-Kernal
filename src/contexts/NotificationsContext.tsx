@@ -33,30 +33,32 @@ export const NotificationsProvider = ({ children }: { children: ReactNode }) => 
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<Notification[]>([]);
 
+  const userId = user?.id ?? null;
+
   const refresh = useCallback(async () => {
-    if (!user) { setNotifications([]); return; }
+    if (!userId) { setNotifications([]); return; }
     const { data } = await supabase
       .from("notifications" as any)
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(50);
     setNotifications((data as any) || []);
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   // Realtime subscription
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const channel = supabase
-      .channel(`notifications-${user.id}`)
+      .channel(`notifications-${userId}`)
       .on("postgres_changes",
-        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
+        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
         () => { refresh(); })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [user, refresh]);
+  }, [userId, refresh]);
 
   const markRead = async (id: string) => {
     await (supabase.from("notifications" as any) as any).update({ is_read: true }).eq("id", id);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,11 +12,14 @@ import { Plus, Pencil, Trash2, Heart, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { Switch } from "@/components/ui/switch";
 import { validateHealthConcernInput, generateSlug } from "@/lib/cmsValidation";
+import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
 const emptyForm = { name: "", slug: "", description: "", icon: "", sort_order: "0", is_active: true };
 
 const AdminHealthConcerns = () => {
   const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -35,16 +38,20 @@ const AdminHealthConcerns = () => {
   });
   const { toast } = useToast();
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     const { data, error } = await supabase.from("health_concerns").select("*").order("sort_order");
     if (error) {
+      setLoadError(error.message || "Failed to load health concerns.");
       toast({ title: "Failed to load health concerns", description: error.message, variant: "destructive" });
     } else {
       setItems(data || []);
     }
-  };
+    setLoading(false);
+  }, [toast]);
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { void fetchData(); }, [fetchData]);
 
   const openNew = () => { setEditId(null); setForm(emptyForm); setDialogOpen(true); };
   const openEdit = (c: any) => {
@@ -151,16 +158,26 @@ const AdminHealthConcerns = () => {
         </div>
         <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> Add Concern</Button>
       </div>
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchData} />}
       <Card>
         <CardContent className="p-0">
           <Table>
-            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Slug</TableHead><TableHead>Icon</TableHead><TableHead>Order</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Slug</TableHead><TableHead>Icon</TableHead><TableHead>Status</TableHead><TableHead>Order</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
             <TableBody>
-              {items.map((c) => (
+              {loading ? (
+                <AdminTableLoadingRows colSpan={6} />
+              ) : items.length === 0 ? (
+                <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No health concerns yet</TableCell></TableRow>
+              ) : items.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell className="font-medium">{c.name}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{c.slug}</TableCell>
                   <TableCell className="text-sm">{c.icon || "—"}</TableCell>
+                  <TableCell>
+                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${c.is_active !== false ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
+                      {c.is_active !== false ? "Active" : "Inactive"}
+                    </span>
+                  </TableCell>
                   <TableCell>{c.sort_order}</TableCell>
                   <TableCell className="text-right">
                     <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="h-4 w-4" /></Button>

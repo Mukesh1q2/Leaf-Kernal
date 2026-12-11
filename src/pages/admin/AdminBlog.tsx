@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, lazy, Suspense, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -7,7 +7,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import RichTextEditor from "@/components/RichTextEditor";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, History, Loader2, ExternalLink } from "lucide-react";
@@ -16,11 +15,15 @@ import { saveRevision } from "@/lib/revisions";
 import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
+import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
+const RichTextEditor = lazy(() => import("@/components/RichTextEditor"));
 const emptyForm = { title: "", slug: "", excerpt: "", content: "", category: "", image_url: "", is_published: false, scheduled_at: "" };
 
 const AdminBlog = () => {
   const [posts, setPosts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -35,16 +38,20 @@ const AdminBlog = () => {
   });
   const { toast } = useToast();
 
-  const fetchPosts = async () => {
+  const fetchPosts = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     const { data, error } = await supabase.from("blog_posts").select("*").order("created_at", { ascending: false });
     if (error) {
+      setLoadError(error.message || "Failed to load blog posts.");
       toast({ title: "Failed to load blog posts", description: error.message, variant: "destructive" });
     } else {
       setPosts(data || []);
     }
-  };
+    setLoading(false);
+  }, [toast]);
 
-  useEffect(() => { fetchPosts(); }, []);
+  useEffect(() => { void fetchPosts(); }, [fetchPosts]);
 
   const openNew = () => {
     setEditId(null);
@@ -167,6 +174,7 @@ const AdminBlog = () => {
         <h2 className="text-2xl font-heading font-bold text-foreground">Blog Posts</h2>
         <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> New Post</Button>
       </div>
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchPosts} />}
       <Card>
         <CardContent className="p-0">
           <Table>
@@ -180,7 +188,11 @@ const AdminBlog = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {posts.map((p) => (
+              {loading ? (
+                <AdminTableLoadingRows colSpan={5} />
+              ) : posts.length === 0 ? (
+                <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No blog posts yet</TableCell></TableRow>
+              ) : posts.map((p) => (
                 <TableRow key={p.id}>
                   <TableCell className="font-medium">{p.title}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{p.category || "—"}</TableCell>
@@ -221,7 +233,12 @@ const AdminBlog = () => {
             <div><Label>Slug</Label><Input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} placeholder="blog-post-slug" /></div>
             <div><Label>Category</Label><Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. Wellness, Recipes" /></div>
             <div><Label>Excerpt</Label><Textarea value={form.excerpt} onChange={(e) => setForm({ ...form, excerpt: e.target.value })} rows={2} placeholder="Brief summary of the article" /></div>
-            <div><Label>Content</Label><RichTextEditor content={form.content} onChange={(html) => setForm({ ...form, content: html })} placeholder="Write your blog post..." /></div>
+            <div>
+              <Label>Content</Label>
+              <Suspense fallback={<div className="h-40 rounded-md border border-border bg-muted/40 animate-pulse" />}>
+                <RichTextEditor content={form.content} onChange={(html) => setForm({ ...form, content: html })} placeholder="Write your blog post..." />
+              </Suspense>
+            </div>
             <div><Label>Image URL</Label><Input value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} placeholder="https://..." /></div>
             <div><Label>Schedule Publish</Label><Input type="datetime-local" value={form.scheduled_at} onChange={(e) => setForm({ ...form, scheduled_at: e.target.value })} /><p className="text-xs text-muted-foreground mt-1">Leave empty to publish immediately when toggled</p></div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_published} onChange={(e) => setForm({ ...form, is_published: e.target.checked })} /> Published</label>

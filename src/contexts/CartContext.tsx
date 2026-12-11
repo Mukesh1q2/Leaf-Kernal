@@ -129,15 +129,18 @@ async function hydrateBundleDetails(
 
   const { data: componentData } = await supabase
     .from("bundle_items")
-    .select("bundle_id, product_id, quantity, products(name, stock_quantity)")
+    .select("bundle_id, product_id, quantity, products(name, price, stock_quantity, is_active)")
     .in("bundle_id", bundleIds);
 
   const itemsByBundle = new Map<string, CartBundleComponentItem[]>();
+  const rawCounts = new Map<string, number>();
   (componentData || []).forEach((row: any) => {
+    rawCounts.set(row.bundle_id, (rawCounts.get(row.bundle_id) || 0) + 1);
+    if (!row.products || row.products.is_active === false) return;
     const list = itemsByBundle.get(row.bundle_id) || [];
     list.push({
       product_id: row.product_id,
-      quantity: row.quantity || 1,
+      quantity: Math.max(1, Number(row.quantity || 1)),
       product_name: row.products?.name,
       stock_quantity: row.products?.stock_quantity ?? null,
     });
@@ -147,8 +150,14 @@ async function hydrateBundleDetails(
   const bundleMap = new Map(bundlesData.map((b: any) => [b.id, b]));
   return rawBundles
     .filter((rb) => bundleMap.has(rb.bundle_id))
+    .filter((rb) => {
+      const activeItems = itemsByBundle.get(rb.bundle_id) || [];
+      const expectedCount = rawCounts.get(rb.bundle_id) || 0;
+      return activeItems.length > 0 && activeItems.length >= expectedCount;
+    })
     .map((rb) => {
       const b = bundleMap.get(rb.bundle_id)!;
+      const items = itemsByBundle.get(b.id) || [];
       return {
         id: rb.id,
         bundle_id: rb.bundle_id,
@@ -160,7 +169,7 @@ async function hydrateBundleDetails(
           image_url: b.image_url,
           bundle_price: Number(b.bundle_price),
           original_total: Number(b.original_total),
-          items: itemsByBundle.get(b.id) || [],
+          items,
         },
       };
     });

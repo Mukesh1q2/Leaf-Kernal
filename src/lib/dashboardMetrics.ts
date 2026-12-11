@@ -422,10 +422,12 @@ export async function fetchAdminDashboardMetrics(
     // Graceful fallback to client queries if RPC is not yet created in the DB
   }
 
-  // 2. Fallback path: Uncapped parallel queries
+  // 2. Fallback path: parallel bounded queries
   let orderQuery = supabase
     .from("orders")
-    .select("id, user_id, status, total, created_at, stripe_session_id");
+    .select("id, user_id, status, total, created_at, stripe_session_id")
+    .order("created_at", { ascending: false })
+    .limit(5000);
 
   if (boundaries.startDate) {
     orderQuery = orderQuery.gte("created_at", boundaries.startDate);
@@ -435,43 +437,59 @@ export async function fetchAdminDashboardMetrics(
   }
 
   const [
-    { data: orders },
-    { data: orderItems },
+    { data: orders, error: ordersErr },
     { data: products },
     { count: reviewCount },
     { count: registeredCustomersCount },
     { count: activeCouponsCount },
-    { data: deliveries },
+    inquiriesRes,
   ] = await Promise.all([
     orderQuery,
-    supabase.from("order_items").select("order_id, product_id, product_name, price, quantity"),
     supabase.from("products").select("id, name, is_active, stock_quantity"),
     supabase.from("reviews").select("*", { count: "exact", head: true }).eq("is_approved", false),
     supabase.from("profiles").select("*", { count: "exact", head: true }),
     supabase.from("coupons").select("*", { count: "exact", head: true }).eq("is_active", true),
-    supabase.from("deliveries").select("order_id, status"),
-  ]);
-
-  let inquiriesCount = 0;
-  try {
-    const { count } = await supabase
+    supabase
       .from("contact_inquiries")
       .select("*", { count: "exact", head: true })
-      .in("status", ["new", "in_progress", "pending", "unread"]);
-    inquiriesCount = count || 0;
-  } catch {
-    inquiriesCount = 0;
+      .in("status", ["new", "in_progress", "pending", "unread"]),
+  ]);
+
+  if (ordersErr) {
+    throw new Error(ordersErr.message || "Failed to fetch dashboard orders");
   }
+
+  const periodOrderIds = (orders || []).map((o) => o.id);
+  let orderItems: any[] = [];
+  let deliveries: any[] = [];
+  if (periodOrderIds.length > 0) {
+    // Query only items/deliveries belonging to fetched period orders cleanly
+    const chunkIds = periodOrderIds.slice(0, 500);
+    const [{ data: oiData }, { data: delData }] = await Promise.all([
+      supabase
+        .from("order_items")
+        .select("order_id, product_id, product_name, price, quantity")
+        .in("order_id", chunkIds),
+      supabase
+        .from("deliveries")
+        .select("order_id, status")
+        .in("order_id", chunkIds),
+    ]);
+    orderItems = oiData || [];
+    deliveries = delData || [];
+  }
+
+  const inquiriesCount = inquiriesRes.error ? 0 : inquiriesRes.count || 0;
 
   return calculateDashboardMetricsFromRawData(
     orders || [],
-    orderItems || [],
+    orderItems,
     products || [],
     reviewCount || 0,
     inquiriesCount,
     registeredCustomersCount || 0,
     activeCouponsCount || 0,
-    deliveries || []
+    deliveries
   );
 }
 

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
-import { Heart, Shield, Flame, Moon, Sparkles, Brain, Leaf, Dumbbell, Apple, LucideIcon } from "lucide-react";
+import { Heart, Shield, Moon, Brain, Leaf, LucideIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { filterActiveStorefrontConcerns } from "@/lib/wellnessConcerns";
 
 interface HealthConcernItem {
   id: string;
@@ -11,88 +12,68 @@ interface HealthConcernItem {
   description: string | null;
   icon: string | null;
   sort_order: number;
+  is_active?: boolean | null;
 }
 
-const DEFAULT_CONCERNS = [
-  { icon: Apple, label: "Gut Care", desc: "Digestive harmony", slug: "gut-care" },
-  { icon: Shield, label: "Immunity", desc: "Natural defense", slug: "immunity" },
-  { icon: Heart, label: "Heart Care", desc: "Cardiovascular health", slug: "heart-care" },
-  { icon: Dumbbell, label: "Joint Care", desc: "Flexible movement", slug: "joint-care" },
-  { icon: Moon, label: "Sleep Care", desc: "Restful nights", slug: "sleep-care" },
-  { icon: Sparkles, label: "Skin & Hair", desc: "Radiant glow", slug: "skin-hair" },
-  { icon: Flame, label: "Metabolism", desc: "Weight balance", slug: "metabolism" },
-  { icon: Brain, label: "Mind & Focus", desc: "Mental clarity", slug: "mind-focus" },
-  { icon: Leaf, label: "Nutrition", desc: "Daily nourishment", slug: "nutrition" },
-];
-
 const ICON_MAP: Record<string, LucideIcon> = {
-  "gut-care": Apple,
-  "immunity": Shield,
+  immunity: Shield,
   "heart-care": Heart,
-  "joint-care": Dumbbell,
+  heart: Heart,
   "sleep-care": Moon,
-  "skin-hair": Sparkles,
-  "metabolism": Flame,
   "mind-focus": Brain,
-  "nutrition": Leaf,
-  "energy": Flame,
+  "nutrition-support": Leaf,
+  nutrition: Leaf,
   "stress-relief": Moon,
 };
 
 const HealthConcerns = () => {
   const [concerns, setConcerns] = useState<HealthConcernItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const { data, error } = await supabase
-          .from("health_concerns")
-          .select("*")
-          .order("sort_order");
+  const loadConcerns = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data, error: queryError } = await supabase
+        .from("health_concerns")
+        .select("*")
+        .eq("is_active", true)
+        .order("sort_order");
 
-        if (error) {
-          console.warn("Could not load health concerns from CMS, using defaults:", error.message);
-        } else if (mounted && data && data.length > 0) {
-          // Explicitly filter for active health concerns
-          const activeConcerns = data.filter((c: any) => c.is_active !== false);
-          if (activeConcerns.length > 0) {
-            setConcerns(activeConcerns);
-          }
-        }
-      } catch (err) {
-        console.warn("Error loading health concerns:", err);
-      } finally {
-        if (mounted) setLoading(false);
+      if (queryError) {
+        setError("Could not load wellness concerns right now.");
+        setConcerns([]);
+      } else {
+        setConcerns(filterActiveStorefrontConcerns(data || []));
       }
-    })();
-
-    return () => {
-      mounted = false;
-    };
+    } catch {
+      setError("Could not load wellness concerns right now.");
+      setConcerns([]);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const itemsToRender = concerns.length > 0
-    ? concerns.map((c) => {
-        const IconComponent = ICON_MAP[c.slug] || Leaf;
-        return {
-          id: c.id,
-          label: c.name,
-          desc: c.description || "Holistic wellness",
-          slug: c.slug,
-          iconComponent: IconComponent,
-          iconEmoji: c.icon && c.icon.length <= 4 ? c.icon : null,
-        };
-      })
-    : DEFAULT_CONCERNS.map((d) => ({
-        id: d.slug,
-        label: d.label,
-        desc: d.desc,
-        slug: d.slug,
-        iconComponent: d.icon,
-        iconEmoji: null,
-      }));
+  useEffect(() => {
+    loadConcerns();
+  }, [loadConcerns]);
+
+  if (!loading && !error && concerns.length === 0) {
+    return null;
+  }
+
+  const itemsToRender = concerns.map((c) => {
+    const IconComponent = ICON_MAP[c.slug] || Leaf;
+    return {
+      id: c.id,
+      label: c.name,
+      desc: c.description || "Holistic wellness",
+      slug: c.slug,
+      iconComponent: IconComponent,
+      iconEmoji: c.icon && c.icon.length <= 4 ? c.icon : null,
+    };
+  });
 
   return (
     <section id="concerns" className="py-16 md:py-24 bg-muted">
@@ -107,32 +88,51 @@ const HealthConcerns = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-4">
-          {itemsToRender.map((item, i) => {
-            const MotionLink = motion(Link);
-            return (
-              <MotionLink
-                key={item.slug}
-                to={`/shop?concern=${item.slug}`}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.04 }}
-                className="group flex flex-col items-center p-4 bg-background rounded-xl hover:shadow-lg transition-all duration-300 hover:-translate-y-1 text-center"
-              >
-                <div className="w-14 h-14 rounded-full bg-leaf/10 flex items-center justify-center mb-3 group-hover:bg-secondary group-hover:text-secondary-foreground transition-colors text-xl">
-                  {item.iconEmoji ? (
-                    <span>{item.iconEmoji}</span>
-                  ) : (
-                    <item.iconComponent size={24} className="text-secondary group-hover:text-secondary-foreground" />
-                  )}
-                </div>
-                <span className="text-sm font-semibold text-foreground text-center line-clamp-1">{item.label}</span>
-                <span className="text-xs text-muted-foreground text-center mt-1 line-clamp-2">{item.desc}</span>
-              </MotionLink>
-            );
-          })}
-        </div>
+        {loading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+            {[...Array(5)].map((_, i) => (
+              <div key={i} className="h-36 rounded-xl bg-background/80 animate-pulse" />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="text-center py-8">
+            <p className="text-sm text-muted-foreground mb-3">{error}</p>
+            <button
+              type="button"
+              onClick={loadConcerns}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-primary text-primary-foreground hover:bg-forest-light transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 max-w-5xl mx-auto">
+            {itemsToRender.map((item, i) => {
+              const MotionLink = motion(Link);
+              return (
+                <MotionLink
+                  key={item.slug}
+                  to={`/shop?concern=${item.slug}`}
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ delay: i * 0.04 }}
+                  className="group flex flex-col items-center p-4 bg-background rounded-xl hover:shadow-lg transition-all duration-300 hover:-translate-y-1 text-center"
+                >
+                  <div className="w-14 h-14 rounded-full bg-leaf/10 flex items-center justify-center mb-3 group-hover:bg-secondary group-hover:text-secondary-foreground transition-colors text-xl">
+                    {item.iconEmoji ? (
+                      <span>{item.iconEmoji}</span>
+                    ) : (
+                      <item.iconComponent size={24} className="text-secondary group-hover:text-secondary-foreground" />
+                    )}
+                  </div>
+                  <span className="text-sm font-semibold text-foreground text-center line-clamp-1">{item.label}</span>
+                  <span className="text-xs text-muted-foreground text-center mt-1 line-clamp-2">{item.desc}</span>
+                </MotionLink>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );

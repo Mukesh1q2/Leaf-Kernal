@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, lazy, Suspense, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -7,7 +7,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import RichTextEditor from "@/components/RichTextEditor";
 import ImageUpload from "@/components/admin/ImageUpload";
 import MultiImageUpload from "@/components/admin/MultiImageUpload";
 import { Switch } from "@/components/ui/switch";
@@ -20,6 +19,10 @@ import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog"
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { validateProductPricing, parseProductStockQuantity, validateSlug, generateSlug } from "@/lib/cmsValidation";
 import { generateSafeCsv } from "@/lib/adminReports";
+import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
+
+const RichTextEditor = lazy(() => import("@/components/RichTextEditor"));
+const PRODUCTS_PAGE_SIZE = 25;
 
 interface Product {
   id: string;
@@ -56,6 +59,8 @@ const AdminProducts = () => {
   const [healthConcerns, setHealthConcerns] = useState<any[]>([]);
   const [selectedConcernIds, setSelectedConcernIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
   const [saving, setSaving] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -158,22 +163,36 @@ const AdminProducts = () => {
     fetchProducts();
   };
 
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     setLoading(true);
-    const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: concerns }] = await Promise.all([
-      supabase.from("products").select("*").order("created_at", { ascending: false }),
-      supabase.from("categories").select("*").order("sort_order"),
-      supabase.from("health_concerns").select("id, name, is_active").order("sort_order"),
-    ]);
-    if (pErr) toast({ title: "Failed to load products", description: pErr.message, variant: "destructive" });
-    if (cErr) toast({ title: "Failed to load categories", description: cErr.message, variant: "destructive" });
-    setProducts(prods || []);
-    setCategories(cats || []);
-    setHealthConcerns(concerns || []);
-    setLoading(false);
-  };
+    setLoadError(null);
+    try {
+      const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: concerns }] = await Promise.all([
+        supabase
+          .from("products")
+          .select("id, name, slug, price, original_price, stock_quantity, is_active, is_featured, badge, category_id, image_url, created_at")
+          .order("created_at", { ascending: false }),
+        supabase.from("categories").select("id, name, slug").order("sort_order"),
+        supabase.from("health_concerns").select("id, name, is_active").order("sort_order"),
+      ]);
+      if (pErr) {
+        setLoadError(pErr.message || "Failed to load products");
+        toast({ title: "Failed to load products", description: pErr.message, variant: "destructive" });
+      }
+      if (cErr) toast({ title: "Failed to load categories", description: cErr.message, variant: "destructive" });
+      setProducts((prods as Product[]) || []);
+      setCategories(cats || []);
+      setHealthConcerns(concerns || []);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load products");
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
 
-  useEffect(() => { fetchProducts(); }, []);
+  useEffect(() => {
+    void fetchProducts();
+  }, [fetchProducts]);
 
   const openNew = () => {
     setEditId(null);
@@ -196,12 +215,35 @@ const AdminProducts = () => {
       image_url: p.image_url || "", gallery_urls: p.gallery_urls || [],
       seo_title: p.seo_title || "", seo_description: p.seo_description || "",
     });
-    const { data: phc } = await supabase
-      .from("product_health_concerns")
-      .select("concern_id")
-      .eq("product_id", p.id);
-    setSelectedConcernIds((phc || []).map((row: any) => row.concern_id));
     setDialogOpen(true);
+
+    const [{ data: fullProduct }, { data: phc }] = await Promise.all([
+      supabase.from("products").select("*").eq("id", p.id).maybeSingle(),
+      supabase.from("product_health_concerns").select("concern_id").eq("product_id", p.id),
+    ]);
+    if (fullProduct) {
+      setForm({
+        name: fullProduct.name,
+        slug: fullProduct.slug,
+        price: String(fullProduct.price),
+        original_price: fullProduct.original_price ? String(fullProduct.original_price) : "",
+        short_description: fullProduct.short_description || "",
+        description: fullProduct.description || "",
+        stock_quantity: String(fullProduct.stock_quantity ?? 0),
+        is_active: fullProduct.is_active ?? true,
+        is_featured: fullProduct.is_featured ?? false,
+        badge: fullProduct.badge || "",
+        ingredients: fullProduct.ingredients || "",
+        how_to_use: fullProduct.how_to_use || "",
+        benefits: fullProduct.benefits || "",
+        category_id: fullProduct.category_id || "",
+        image_url: fullProduct.image_url || "",
+        gallery_urls: fullProduct.gallery_urls || [],
+        seo_title: fullProduct.seo_title || "",
+        seo_description: fullProduct.seo_description || "",
+      });
+    }
+    setSelectedConcernIds((phc || []).map((row: any) => row.concern_id));
   };
 
   const save = async () => {
@@ -384,6 +426,8 @@ const AdminProducts = () => {
   if (statusFilter === "draft") filtered = filtered.filter(p => !p.is_active);
   if (statusFilter === "low") filtered = filtered.filter(p => (p.stock_quantity || 0) < 10);
 
+  const pagedProducts = filtered.slice(page * PRODUCTS_PAGE_SIZE, (page + 1) * PRODUCTS_PAGE_SIZE);
+
   const getStockStatus = (qty: number | null) => {
     const q = qty ?? 0;
     if (q === 0) return { label: "Out of Stock", cls: "bg-red-100 text-red-800" };
@@ -405,9 +449,9 @@ const AdminProducts = () => {
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products..." className="pl-10" />
+          <Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search products..." className="pl-10" />
         </div>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
+        <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(0); }}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Products</SelectItem>
@@ -417,6 +461,8 @@ const AdminProducts = () => {
           </SelectContent>
         </Select>
       </div>
+
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchProducts} />}
 
       {/* Bulk Action Bar */}
       {selectedIds.size > 0 && (
@@ -457,12 +503,14 @@ const AdminProducts = () => {
             </TableHeader>
             <TableBody>
               {loading ? (
+                <AdminTableLoadingRows colSpan={8} />
+              ) : filtered.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                    Loading products...
+                    No products found.
                   </TableCell>
                 </TableRow>
-              ) : filtered.map((p) => {
+              ) : pagedProducts.map((p) => {
                 const ss = getStockStatus(p.stock_quantity);
                 const isSelected = selectedIds.has(p.id);
                 return (
@@ -522,6 +570,13 @@ const AdminProducts = () => {
               })}
             </TableBody>
           </Table>
+          <AdminPaginationBar
+            page={page}
+            pageSize={PRODUCTS_PAGE_SIZE}
+            totalCount={filtered.length}
+            onPageChange={setPage}
+            loading={loading}
+          />
         </CardContent>
       </Card>
 
@@ -561,27 +616,30 @@ const AdminProducts = () => {
                 <div>
                   <Label>Health Concerns</Label>
                   <div className="flex flex-wrap gap-2 mt-1.5">
-                    {healthConcerns.map((hc) => {
-                      const active = selectedConcernIds.includes(hc.id);
-                      return (
-                        <button
-                          key={hc.id}
-                          type="button"
-                          onClick={() =>
-                            setSelectedConcernIds((prev) =>
-                              active ? prev.filter((id) => id !== hc.id) : [...prev, hc.id]
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
-                            active
-                              ? "bg-primary text-primary-foreground border-primary"
-                              : "bg-background text-foreground border-border hover:bg-muted"
-                          }`}
-                        >
-                          {hc.name}
-                        </button>
-                      );
-                    })}
+                    {healthConcerns
+                      .filter((hc) => hc.is_active !== false || selectedConcernIds.includes(hc.id))
+                      .map((hc) => {
+                        const active = selectedConcernIds.includes(hc.id);
+                        return (
+                          <button
+                            key={hc.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedConcernIds((prev) =>
+                                active ? prev.filter((id) => id !== hc.id) : [...prev, hc.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
+                              active
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-background text-foreground border-border hover:bg-muted"
+                            }`}
+                          >
+                            {hc.name}
+                            {hc.is_active === false ? " (Inactive)" : ""}
+                          </button>
+                        );
+                      })}
                   </div>
                 </div>
               )}
@@ -590,7 +648,12 @@ const AdminProducts = () => {
                 <Textarea value={form.short_description} onChange={(e) => setForm({ ...form, short_description: e.target.value })} rows={2} maxLength={160} />
                 <p className="text-xs text-muted-foreground mt-1">{form.short_description.length}/160</p>
               </div>
-              <div><Label>Full Description</Label><RichTextEditor content={form.description} onChange={(html) => setForm({ ...form, description: html })} placeholder="Detailed product description..." /></div>
+              <div>
+                <Label>Full Description</Label>
+                <Suspense fallback={<div className="h-32 rounded-md border border-border bg-muted/40 animate-pulse" />}>
+                  <RichTextEditor content={form.description} onChange={(html) => setForm({ ...form, description: html })} placeholder="Detailed product description..." />
+                </Suspense>
+              </div>
               <div><Label>Badge</Label><Input value={form.badge} onChange={(e) => setForm({ ...form, badge: e.target.value })} placeholder="e.g. Best Seller, New" /></div>
               <div>
                 <Label>Main Product Image (Cover)</Label>
@@ -620,7 +683,12 @@ const AdminProducts = () => {
             <TabsContent value="details" className="space-y-4 mt-4">
               <div><Label>Ingredients</Label><Textarea value={form.ingredients} onChange={(e) => setForm({ ...form, ingredients: e.target.value })} rows={3} /></div>
               <div><Label>How to Use</Label><Textarea value={form.how_to_use} onChange={(e) => setForm({ ...form, how_to_use: e.target.value })} rows={3} /></div>
-              <div><Label>Benefits</Label><RichTextEditor content={form.benefits} onChange={(html) => setForm({ ...form, benefits: html })} placeholder="List product benefits..." /></div>
+              <div>
+                <Label>Benefits</Label>
+                <Suspense fallback={<div className="h-28 rounded-md border border-border bg-muted/40 animate-pulse" />}>
+                  <RichTextEditor content={form.benefits} onChange={(html) => setForm({ ...form, benefits: html })} placeholder="List product benefits..." />
+                </Suspense>
+              </div>
             </TabsContent>
 
             <TabsContent value="inventory" className="space-y-4 mt-4">

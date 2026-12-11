@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -15,12 +15,14 @@ import {
   BigshipTrackingResult,
 } from "@/services/bigshipTracking";
 import { RefreshCw, ExternalLink, Truck, Check, AlertCircle, Search, Loader2 } from "lucide-react";
+import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 
 const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delayed", "delivered", "returned"];
 
 const AdminDeliveries = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -30,46 +32,74 @@ const AdminDeliveries = () => {
   const [syncingAll, setSyncingAll] = useState(false);
   const [fetchingAwb, setFetchingAwb] = useState(false);
   const [previewBigship, setPreviewBigship] = useState<BigshipTrackingResult | null>(null);
+  const debounceRef = useRef<number | undefined>();
 
-  const load = async () => {
-    setLoading(true);
-    let ordersList: any[] = [];
-    const { data: o, error: oErr } = await supabase
-      .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(200);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setLoadError(null);
+    try {
+      let ordersList: any[] = [];
+      const { data: o, error: oErr } = await supabase
+        .from("orders")
+        .select("id, user_id, status, total, created_at, address_snapshot")
+        .order("created_at", { ascending: false })
+        .limit(200);
 
-    if (!oErr && o && o.length > 0) {
-      ordersList = o;
-    } else {
-      // Inventory managers use PII-scrubbed fulfillment RPC when direct orders SELECT is restricted
-      const { data: rpcOrders } = await supabase.rpc("get_fulfillment_orders_for_staff" as any, { p_limit: 200 });
-      if (Array.isArray(rpcOrders)) ordersList = rpcOrders;
+      if (!oErr && o) {
+        ordersList = o;
+      } else {
+        const { data: rpcOrders, error: rpcErr } = await supabase.rpc("get_fulfillment_orders_for_staff" as any, {
+          p_limit: 200,
+        });
+        if (rpcErr) {
+          throw new Error(rpcErr.message || oErr?.message || "Failed to load orders");
+        }
+        if (Array.isArray(rpcOrders)) ordersList = rpcOrders;
+      }
+
+      const orderIds = ordersList.map((x: any) => x.id);
+      let d: any[] = [];
+      if (orderIds.length > 0) {
+        const { data: delData, error: dErr } = await (supabase.from("deliveries" as any) as any)
+          .select("id, order_id, tracking_id, carrier, status, estimated_delivery, updated_at")
+          .in("order_id", orderIds);
+        if (dErr) {
+          toast.error(`Could not load delivery records: ${dErr.message}`);
+        } else {
+          d = delData || [];
+        }
+      }
+
+      const dmap = new Map(d.map((x: any) => [x.order_id, x]));
+      setOrders(ordersList.map((x: any) => ({ ...x, delivery: dmap.get(x.id) })));
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load deliveries.");
+    } finally {
+      if (!silent) setLoading(false);
     }
-
-    const { data: d, error: dErr } = await (supabase.from("deliveries" as any) as any).select("*");
-    if (dErr) {
-      toast.error(`Could not load delivery records: ${dErr.message}`);
-    }
-    const dmap = new Map((d || []).map((x: any) => [x.order_id, x]));
-    setOrders(ordersList.map((x: any) => ({ ...x, delivery: dmap.get(x.id) })));
-    setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
-    load();
+    void load();
+
+    const triggerDebouncedLoad = () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      debounceRef.current = window.setTimeout(() => {
+        void load(true);
+      }, 500);
+    };
 
     const channel = supabase
       .channel("admin-deliveries-realtime")
-      .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, () => load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, triggerDebouncedLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, triggerDebouncedLoad)
       .subscribe();
 
     return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [load]);
 
   const openEdit = (order: any) => {
     setEditing(order);
@@ -146,12 +176,14 @@ const AdminDeliveries = () => {
     setSyncingAll(true);
     let successCount = 0;
 
-    for (const o of activeWithAwb) {
-      try {
-        const res = await syncBigshipToDelivery(o.id, o.delivery.tracking_id);
-        if (res.success) successCount++;
-      } catch {
-        // Continue to next order
+    // Sync active shipments in parallel chunks of 4 for faster batch refresh
+    for (let i = 0; i < activeWithAwb.length; i += 4) {
+      const batch = activeWithAwb.slice(i, i + 4);
+      const results = await Promise.allSettled(
+        batch.map((o) => syncBigshipToDelivery(o.id, o.delivery.tracking_id))
+      );
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.success) successCount++;
       }
     }
 
@@ -233,6 +265,7 @@ const AdminDeliveries = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && <AdminErrorBanner message={loadError} onRetry={() => load()} />}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-2xl font-heading font-bold text-foreground">Delivery Management</h2>

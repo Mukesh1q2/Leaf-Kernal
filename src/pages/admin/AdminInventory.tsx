@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Package, AlertTriangle, XCircle, History, SlidersHorizontal, Loader2 } from "lucide-react";
 import { validateInventoryAdjustment } from "@/lib/cmsValidation";
+import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 
 interface ProductStock {
   id: string;
@@ -49,6 +50,7 @@ const REASON_LABELS: Record<string, string> = {
 const AdminInventory = () => {
   const [products, setProducts] = useState<ProductStock[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "in_stock" | "low_stock" | "out_of_stock">("all");
 
@@ -66,24 +68,26 @@ const AdminInventory = () => {
 
   const { toast } = useToast();
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     const { data, error } = await supabase
       .from("products")
       .select("id, name, slug, stock_quantity, price, image_url, is_active")
       .order("stock_quantity", { ascending: true });
 
     if (error) {
+      setLoadError(error.message || "Failed to load inventory.");
       toast({ title: "Failed to load inventory", description: error.message, variant: "destructive" });
     } else {
       setProducts(data || []);
     }
     setIsLoading(false);
-  };
+  }, [toast]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    void fetchData();
+  }, [fetchData]);
 
   const openAdjustDialog = (product: ProductStock) => {
     setAdjustingProduct(product);
@@ -211,6 +215,7 @@ const AdminInventory = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchData} />}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-heading font-bold text-foreground">Inventory & Stock Ledger</h2>

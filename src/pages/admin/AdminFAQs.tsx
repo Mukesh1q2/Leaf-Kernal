@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,11 +11,14 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
 const emptyForm = { question: "", answer: "", category: "General", sort_order: "0", is_active: true };
 
 const AdminFAQs = () => {
   const [faqs, setFaqs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -28,16 +31,20 @@ const AdminFAQs = () => {
   });
   const { toast } = useToast();
 
-  const fetchFaqs = async () => {
+  const fetchFaqs = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     const { data, error } = await supabase.from("faqs").select("*").order("sort_order");
     if (error) {
+      setLoadError(error.message || "Failed to load FAQs.");
       toast({ title: "Failed to load FAQs", description: error.message, variant: "destructive" });
     } else {
       setFaqs(data || []);
     }
-  };
+    setLoading(false);
+  }, [toast]);
 
-  useEffect(() => { fetchFaqs(); }, []);
+  useEffect(() => { void fetchFaqs(); }, [fetchFaqs]);
 
   const openNew = () => { setEditId(null); setForm(emptyForm); setDialogOpen(true); };
   const openEdit = (f: any) => {
@@ -135,6 +142,7 @@ const AdminFAQs = () => {
         <h2 className="text-2xl font-heading font-bold text-foreground">FAQs</h2>
         <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> Add FAQ</Button>
       </div>
+      {loadError && <AdminErrorBanner message={loadError} onRetry={fetchFaqs} />}
       <Card>
         <CardContent className="p-0">
           <Table>
@@ -148,7 +156,11 @@ const AdminFAQs = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {faqs.map((f) => (
+              {loading ? (
+                <AdminTableLoadingRows colSpan={5} />
+              ) : faqs.length === 0 ? (
+                <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No FAQs created yet</TableCell></TableRow>
+              ) : faqs.map((f) => (
                 <TableRow key={f.id}>
                   <TableCell className="font-medium max-w-xs truncate">{f.question}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{f.category}</TableCell>

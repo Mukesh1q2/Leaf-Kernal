@@ -29,46 +29,30 @@ import {
 
 type MenuLink = { name: string; slug: string; sort_order?: number; is_active?: boolean | null };
 
-const DEFAULT_CATEGORIES: MenuLink[] = [
-  { name: "Powders", slug: "powders" },
-  { name: "Capsules", slug: "capsules" },
-  { name: "Oils & Ghee", slug: "oils-ghee" },
-  { name: "Seeds & Grains", slug: "seeds-grains" },
-  { name: "Teas & Infusions", slug: "teas-infusions" },
-];
-
-const DEFAULT_CONCERNS: MenuLink[] = [
-  { name: "Gut Care", slug: "gut-care" },
-  { name: "Immunity", slug: "immunity" },
-  { name: "Heart Care", slug: "heart-care" },
-  { name: "Joint Care", slug: "joint-care" },
-  { name: "Sleep Care", slug: "sleep-care" },
-  { name: "Skin & Hair", slug: "skin-hair" },
-];
-
 const MobileBottomNav = () => {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const { itemCount } = useCart();
   const [moreOpen, setMoreOpen] = useState(false);
   const [categories, setCategories] = useState<MenuLink[]>([]);
-  const [concerns, setConcerns] = useState<MenuLink[]>([]);
   const [userRoles, setUserRoles] = useState<string[]>([]);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      supabase.from("categories").select("name,slug,sort_order").eq("is_active", true).order("sort_order").limit(12),
-      supabase.from("health_concerns").select("*").eq("is_active", true).order("sort_order").limit(12),
-    ]).then(([categoryResult, concernResult]) => {
-      if (!active) return;
-      if (categoryResult.data) setCategories(categoryResult.data);
-      if (concernResult.data) {
-        setConcerns(concernResult.data.filter((concern) => concern.is_active !== false));
-      }
-    }).catch((error) => {
-      console.warn("Could not load mobile navigation links:", error);
-    });
+    void supabase
+      .from("categories")
+      .select("name,slug,sort_order")
+      .eq("is_active", true)
+      .order("sort_order")
+      .limit(12)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          console.warn("Could not load mobile navigation categories:", error.message);
+          return;
+        }
+        if (data) setCategories(data);
+      });
 
     return () => {
       active = false;
@@ -76,7 +60,7 @@ const MobileBottomNav = () => {
   }, []);
 
   useEffect(() => {
-    if (!user) {
+    if (!user?.id) {
       setUserRoles([]);
       return;
     }
@@ -93,7 +77,7 @@ const MobileBottomNav = () => {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.id]);
 
   const isHidden = pathname.startsWith("/admin") || pathname.startsWith("/checkout");
   if (isHidden) return null;
@@ -102,8 +86,7 @@ const MobileBottomNav = () => {
   const moreActive = !["/", "/shop", "/cart"].includes(pathname) && !pathname.startsWith("/product/") && pathname !== "/bundles";
   const accountLink = user ? "/account" : "/auth";
   const cmsStaff = hasAnyCmsRole(userRoles);
-  const categoryLinks = (categories.length > 0 ? categories : DEFAULT_CATEGORIES).filter((category) => category.slug !== "bundles");
-  const concernLinks = concerns.length > 0 ? concerns : DEFAULT_CONCERNS;
+  const categoryLinks = categories.filter((category) => category.slug !== "bundles");
 
   const menuLinks = [
     { label: "My account", href: accountLink, Icon: UserRound },
@@ -171,22 +154,6 @@ const MobileBottomNav = () => {
                 </Link>
               </div>
             </section>
-
-            {concernLinks.length > 0 && (
-              <section className="border-b border-border py-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Shop by wellness goal</h2>
-                  <Link to="/shop" onClick={closeMenu} className="text-xs font-semibold text-secondary">View all</Link>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {concernLinks.map((concern) => (
-                    <Link key={concern.slug} to={`/shop?concern=${encodeURIComponent(concern.slug)}`} onClick={closeMenu} className="rounded-lg border border-border bg-muted/40 px-3 py-3 text-sm font-medium text-foreground transition-colors hover:border-secondary/40 hover:bg-secondary/5">
-                      {concern.name}
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            )}
 
             <section className="grid grid-cols-2 gap-x-4 gap-y-1 py-4">
               {menuLinks.map(({ label, href, Icon }) => (

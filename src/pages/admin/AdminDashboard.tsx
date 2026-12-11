@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
   Package,
@@ -97,37 +97,56 @@ export const AdminDashboard = () => {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [topProductsMetric, setTopProductsMetric] = useState<"units" | "revenue">("units");
+  const loadSeqRef = useRef(0);
 
   const showFinancials = canRoleViewFinancials(roles);
   const showCustomerDetails = canRoleViewCustomerContact(roles);
 
-  const loadData = async (isManualRefresh = false) => {
+  const loadStaticContext = useCallback(async () => {
+    const [ordersData, promoData] = await Promise.all([
+      fetchRecentOrders(6),
+      fetchActiveStorefrontAnnouncement(),
+    ]);
+    setRecentOrders(ordersData);
+    setPromoAnnouncement(promoData);
+  }, []);
+
+  const loadData = useCallback(async (isManualRefresh = false) => {
+    const reqSeq = ++loadSeqRef.current;
     if (isManualRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
 
     try {
-      const [metricsData, ordersData, promoData] = await Promise.all([
-        fetchAdminDashboardMetrics(period),
-        fetchRecentOrders(6),
-        fetchActiveStorefrontAnnouncement(),
-      ]);
-
-      setMetrics(metricsData);
-      setRecentOrders(ordersData);
-      setPromoAnnouncement(promoData);
+      const metricsPromise = fetchAdminDashboardMetrics(period);
+      if (isManualRefresh) {
+        const [metricsData] = await Promise.all([metricsPromise, loadStaticContext()]);
+        if (reqSeq !== loadSeqRef.current) return;
+        setMetrics(metricsData);
+      } else {
+        const metricsData = await metricsPromise;
+        if (reqSeq !== loadSeqRef.current) return;
+        setMetrics(metricsData);
+      }
       setLastUpdated(new Date());
     } catch (err: any) {
+      if (reqSeq !== loadSeqRef.current) return;
       setError(err.message || "Failed to load dashboard metrics");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqSeq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [period, loadStaticContext]);
 
   useEffect(() => {
-    loadData();
-  }, [period]);
+    void loadStaticContext();
+  }, [loadStaticContext]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
   const attentionItems = useMemo(() => {
     if (!metrics) return [];

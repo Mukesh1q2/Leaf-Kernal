@@ -16,7 +16,6 @@ const Header = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [categories, setCategories] = useState<{ slug: string; name: string }[]>([]);
-  const [concerns, setConcerns] = useState<{ slug: string; name: string }[]>([]);
   const { user } = useAuth();
   const { itemCount } = useCart();
   const { itemCount: wishlistCount } = useWishlist();
@@ -36,14 +35,13 @@ const Header = () => {
 
   // Check admin role
   useEffect(() => {
-    if (!user) { setIsAdmin(false); return; }
+    if (!user?.id) { setIsAdmin(false); return; }
     supabase.rpc("has_role", { _user_id: user.id, _role: "admin" }).then(({ data }) => setIsAdmin(!!data));
-  }, [user]);
+  }, [user?.id]);
 
   // Load dynamic nav data respecting sort_order
   useEffect(() => {
     supabase.from("categories").select("slug,name").eq("is_active", true).order("sort_order").then(({ data }) => setCategories(data || []));
-    supabase.from("health_concerns").select("slug,name").eq("is_active", true).order("sort_order").then(({ data }) => setConcerns(data || []));
   }, []);
 
   const navLinks = [
@@ -57,11 +55,6 @@ const Header = () => {
       ],
     },
     { label: "Combos & Bundles", href: "/bundles" },
-    ...(concerns.length > 0 ? [{
-      label: "Shop by Goal",
-      href: "/shop",
-      children: concerns.map((c) => ({ label: c.name, href: `/shop?concern=${c.slug}` })),
-    }] : []),
     { label: "About", href: "/about" },
     { label: "Quiz", href: "/quiz" },
     { label: "Blog", href: "/blog" },

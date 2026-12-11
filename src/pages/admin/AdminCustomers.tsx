@@ -1,11 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Users, Search, Download } from "lucide-react";
+import { Search, Download } from "lucide-react";
 import { generateSafeCsv } from "@/lib/adminReports";
+import { useCmsAuth } from "@/components/admin/AdminLayout";
+import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
+
+const CUSTOMERS_PAGE_SIZE = 25;
 
 interface CustomerData {
   user_id: string;
@@ -17,39 +21,46 @@ interface CustomerData {
 }
 
 const AdminCustomers = () => {
+  const { isAdmin } = useCmsAuth();
   const [customers, setCustomers] = useState<CustomerData[]>([]);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const load = async () => {
-      // Use column-restricted customer_support_profiles view or secure RPC to strictly limit exposure for support staff
-      let finalProfiles: { user_id: string; full_name: string | null; phone: string | null }[] | null = null;
-      const { data: supportProfiles, error: supportErr } = await (supabase
-        .from("customer_support_profiles" as any) as any)
-        .select("user_id, full_name, phone");
-
-      if (!supportErr && supportProfiles) {
-        finalProfiles = supportProfiles;
-      } else {
-        // Fallback to secure RPC
-        const { data: rpcProfiles, error: rpcErr } = await (supabase.rpc as any)("get_customer_support_profiles");
-        if (!rpcErr && rpcProfiles) {
-          finalProfiles = rpcProfiles;
-        } else {
-          // Fallback for full admin or environments where view is pending
-          const { data: directProfiles } = await supabase
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const fetchProfiles = async () => {
+        if (isAdmin) {
+          const { data, error } = await supabase
             .from("profiles")
-            .select("user_id, full_name, phone");
-          finalProfiles = directProfiles;
+            .select("user_id, full_name, phone")
+            .limit(2000);
+          if (!error && data) return data;
         }
-      }
+        const { data: supportProfiles, error: supportErr } = await (supabase
+          .from("customer_support_profiles" as any) as any)
+          .select("user_id, full_name, phone")
+          .limit(2000);
+        if (!supportErr && supportProfiles) return supportProfiles;
 
-      // Get orders grouped by user (orders with user_id)
-      const { data: orders } = await supabase
-        .from("orders")
-        .select("user_id, total, created_at")
-        .order("created_at", { ascending: false });
+        const { data: rpcProfiles, error: rpcErr } = await (supabase.rpc as any)("get_customer_support_profiles");
+        if (!rpcErr && rpcProfiles) return rpcProfiles;
+        throw new Error(rpcErr?.message || supportErr?.message || "Failed to load customer profiles");
+      };
+
+      const [finalProfiles, { data: orders, error: ordersErr }] = await Promise.all([
+        fetchProfiles(),
+        supabase
+          .from("orders")
+          .select("user_id, total, created_at")
+          .order("created_at", { ascending: false })
+          .limit(5000),
+      ]);
+
+      if (ordersErr) throw ordersErr;
 
       const orderMap: Record<string, { count: number; spent: number; lastOrder: string | null }> = {};
       (orders || []).forEach((o) => {
@@ -60,7 +71,7 @@ const AdminCustomers = () => {
         if (!orderMap[o.user_id].lastOrder) orderMap[o.user_id].lastOrder = o.created_at;
       });
 
-      const customerList: CustomerData[] = (finalProfiles || []).map((p) => ({
+      const customerList: CustomerData[] = (finalProfiles || []).map((p: any) => ({
         user_id: p.user_id,
         full_name: p.full_name || null,
         phone: p.phone || null,
@@ -69,13 +80,18 @@ const AdminCustomers = () => {
         last_order: orderMap[p.user_id]?.lastOrder || null,
       }));
 
-      // Sort by total spent descending
       customerList.sort((a, b) => b.total_spent - a.total_spent);
       setCustomers(customerList);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load customers.");
+    } finally {
       setLoading(false);
-    };
-    load();
-  }, []);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const filtered = search
     ? customers.filter(
@@ -84,6 +100,7 @@ const AdminCustomers = () => {
           (c.phone || "").includes(search)
       )
     : customers;
+  const pagedCustomers = filtered.slice(page * CUSTOMERS_PAGE_SIZE, (page + 1) * CUSTOMERS_PAGE_SIZE);
 
   const exportCSV = () => {
     const headers = ["Name", "Phone", "Orders", "Total Spent", "Last Order"];
@@ -142,8 +159,10 @@ const AdminCustomers = () => {
       {/* Search */}
       <div className="relative max-w-sm">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name or phone..." className="pl-10" />
+        <Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search by name or phone..." className="pl-10" />
       </div>
+
+      {loadError && <AdminErrorBanner message={loadError} onRetry={load} />}
 
       {/* Table */}
       <Card>
@@ -161,10 +180,10 @@ const AdminCustomers = () => {
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={6} className="text-center py-8">Loading...</TableCell></TableRow>
+                <AdminTableLoadingRows colSpan={6} />
               ) : filtered.length === 0 ? (
                 <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No customers found</TableCell></TableRow>
-              ) : filtered.map((c) => {
+              ) : pagedCustomers.map((c) => {
                 const seg = getSegment(c);
                 return (
                   <TableRow key={c.user_id}>
@@ -179,6 +198,13 @@ const AdminCustomers = () => {
               })}
             </TableBody>
           </Table>
+          <AdminPaginationBar
+            page={page}
+            pageSize={CUSTOMERS_PAGE_SIZE}
+            totalCount={filtered.length}
+            onPageChange={setPage}
+            loading={loading}
+          />
         </CardContent>
       </Card>
     </div>

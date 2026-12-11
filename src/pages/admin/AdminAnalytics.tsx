@@ -1,5 +1,6 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -72,6 +73,7 @@ const AdminAnalytics = () => {
   const [orderItems, setOrderItems] = useState<RawOrderItem[]>([]);
   const [products, setProducts] = useState<FeedProductInput[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<string>("all");
 
   const isAnalyticsEnabled = flags?.admin_analytics?.is_enabled ?? true;
@@ -79,62 +81,65 @@ const AdminAnalytics = () => {
   const isGmcEnabled = flags?.gmc_feed?.is_enabled ?? true;
   const isMetaEnabled = flags?.meta_feed?.is_enabled ?? true;
 
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadConfigAndData = async () => {
-      setLoading(true);
-      try {
-        const currentFlags = await getFeatureFlags();
-        if (!isMounted) return;
-        setFlags(currentFlags);
-
-        // Fetch products for feed catalog
-        const { data: productsData } = await supabase
+  const loadConfigAndData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // Run flags + products + bounded summary columns in parallel instead of a 3-step sequential waterfall
+      const [
+        currentFlags,
+        { data: productsData, error: prodErr },
+        { data: ordersData, error: ordErr },
+        { data: itemsData, error: itemsErr },
+      ] = await Promise.all([
+        getFeatureFlags(),
+        supabase
           .from("products")
-          .select("id, name, slug, description, short_description, price, original_price, stock_quantity, image_url, is_active, badge");
+          .select("id, name, slug, description, short_description, price, original_price, stock_quantity, image_url, is_active, badge"),
+        supabase
+          .from("orders")
+          .select("id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, created_at")
+          .order("created_at", { ascending: false })
+          .limit(1000),
+        supabase
+          .from("order_items")
+          .select("id, order_id, product_id, product_name, price, quantity")
+          .limit(2000),
+      ]);
 
-        if (isMounted) setProducts(productsData || []);
+      setFlags(currentFlags);
+      if (prodErr) throw prodErr;
+      setProducts(productsData || []);
 
-        // Guard: Query orders and items ONLY if admin_analytics is enabled
-        if (currentFlags.admin_analytics?.is_enabled) {
-          const [
-            { data: ordersData },
-            { data: itemsData },
-          ] = await Promise.all([
-            supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(1000),
-            supabase.from("order_items").select("*").limit(2000),
-          ]);
-
-          if (isMounted) {
-            setOrders(ordersData || []);
-            setOrderItems(itemsData || []);
-          }
-        } else {
-          if (isMounted) {
-            setOrders([]);
-            setOrderItems([]);
-          }
-        }
-      } catch (err) {
-        console.error("Error loading analytics data", err);
-      } finally {
-        if (isMounted) setLoading(false);
+      if (currentFlags.admin_analytics?.is_enabled) {
+        if (ordErr) throw ordErr;
+        if (itemsErr) throw itemsErr;
+        setOrders(ordersData || []);
+        setOrderItems(itemsData || []);
+      } else {
+        setOrders([]);
+        setOrderItems([]);
       }
-    };
+    } catch (err: any) {
+      console.error("Error loading analytics data", err);
+      setError(err?.message || "Failed to load analytics data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-    loadConfigAndData();
+  useEffect(() => {
+    void loadConfigAndData();
 
     const handleFlagsUpdate = () => {
-      loadConfigAndData();
+      void loadConfigAndData();
     };
     window.addEventListener(FEATURE_FLAGS_CHANGED_EVENT, handleFlagsUpdate);
 
     return () => {
-      isMounted = false;
       window.removeEventListener(FEATURE_FLAGS_CHANGED_EVENT, handleFlagsUpdate);
     };
-  }, []);
+  }, [loadConfigAndData]);
 
   // Compute date filter boundary
   const { filteredOrders, dateRangeLabel } = useMemo(() => {
@@ -321,6 +326,8 @@ const AdminAnalytics = () => {
 
   return (
     <div className="space-y-6">
+      {error && <AdminErrorBanner message={error} onRetry={loadConfigAndData} />}
+
       {/* Top Banner when Analytics is disabled */}
       {!isAnalyticsEnabled && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 flex items-center justify-between gap-3 text-amber-800 dark:text-amber-200">

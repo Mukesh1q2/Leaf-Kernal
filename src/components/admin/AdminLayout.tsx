@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, createContext, useContext } from "react";
+import { useEffect, useState, useCallback, createContext, useContext, useRef } from "react";
 import { useNavigate, useLocation, Outlet } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -44,6 +44,8 @@ const AdminLayout = () => {
   const [userRoles, setUserRoles] = useState<string[]>([]);
   const [isMaster, setIsMaster] = useState(false);
   const [checkingRoles, setCheckingRoles] = useState(true);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const verifiedUserIdRef = useRef<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
@@ -64,52 +66,56 @@ const AdminLayout = () => {
     return () => clearInterval(interval);
   }, [checkSessionTimeout]);
 
-  useEffect(() => {
-    let isMounted = true;
+  const userId = user?.id ?? null;
 
-    const checkRoles = async () => {
-      if (!user) {
-        if (isMounted) {
-          setUserRoles([]);
-          setIsMaster(false);
-          setCheckingRoles(false);
-        }
+  const verifyRoles = useCallback(async () => {
+    if (!userId) {
+      verifiedUserIdRef.current = null;
+      setUserRoles([]);
+      setIsMaster(false);
+      setRoleError(null);
+      setCheckingRoles(false);
+      return;
+    }
+
+    if (checkSessionTimeout()) return;
+
+    // Avoid full-screen flicker if the same verified user re-renders from token refresh
+    if (verifiedUserIdRef.current !== userId) {
+      setCheckingRoles(true);
+    }
+    setRoleError(null);
+
+    try {
+      const { data: roles, error } = await supabase
+        .from("user_roles")
+        .select("role, is_master")
+        .eq("user_id", userId);
+
+      if (error) {
+        setRoleError(error.message || "Could not verify CMS permissions.");
+        setCheckingRoles(false);
         return;
       }
 
-      if (checkSessionTimeout()) return;
+      const roleList = (roles || []).map((r) => r.role);
+      const hasMasterFlag = (roles || []).some((r) => r.is_master);
 
-      try {
-        const { data: roles } = await supabase
-          .from("user_roles")
-          .select("role, is_master")
-          .eq("user_id", user.id);
-
-        const roleList = (roles || []).map((r) => r.role);
-        const hasMasterFlag = (roles || []).some((r) => r.is_master);
-
-        if (isMounted) {
-          setUserRoles(roleList);
-          setIsMaster(hasMasterFlag);
-          setCheckingRoles(false);
-        }
-      } catch {
-        if (isMounted) {
-          setUserRoles([]);
-          setIsMaster(false);
-          setCheckingRoles(false);
-        }
-      }
-    };
-
-    if (!authLoading) {
-      checkRoles();
+      verifiedUserIdRef.current = userId;
+      setUserRoles(roleList);
+      setIsMaster(hasMasterFlag);
+      setCheckingRoles(false);
+    } catch {
+      setRoleError("Network issue while verifying CMS permissions.");
+      setCheckingRoles(false);
     }
+  }, [userId, checkSessionTimeout]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [user, authLoading, checkSessionTimeout]);
+  useEffect(() => {
+    if (!authLoading) {
+      void verifyRoles();
+    }
+  }, [authLoading, verifyRoles]);
 
   const hasAccess = hasAnyCmsRole(userRoles);
   const isAdmin = userRoles.includes("admin");
@@ -121,7 +127,7 @@ const AdminLayout = () => {
 
   // Handle route protection
   useEffect(() => {
-    if (checkingRoles || authLoading) return;
+    if (checkingRoles || authLoading || roleError) return;
 
     if (!hasAccess) {
       navigate("/admin/login", { replace: true });
@@ -138,12 +144,30 @@ const AdminLayout = () => {
       });
       navigate("/admin", { replace: true });
     }
-  }, [hasAccess, userRoles, isMaster, checkingRoles, authLoading, location.pathname, navigate, toast]);
+  }, [hasAccess, userRoles, isMaster, checkingRoles, authLoading, roleError, location.pathname, navigate, toast]);
 
   if (authLoading || checkingRoles) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="animate-pulse text-muted-foreground">Verifying CMS access...</div>
+      </div>
+    );
+  }
+
+  if (roleError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-6">
+        <div className="max-w-md w-full p-6 rounded-xl border border-border bg-card text-center space-y-4">
+          <h2 className="font-heading font-semibold text-lg text-foreground">Unable to Verify Admin Access</h2>
+          <p className="text-sm text-muted-foreground">{roleError}</p>
+          <button
+            type="button"
+            onClick={() => verifyRoles()}
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-forest-light transition-colors"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
@@ -168,7 +192,7 @@ const AdminLayout = () => {
       <SidebarProvider>
         <div className="min-h-screen flex w-full">
           <AdminSidebar />
-          <main className="flex-1 overflow-auto">
+          <main className="flex-1 min-w-0 overflow-auto">
             <header className="h-14 border-b border-border flex items-center justify-between px-4 bg-background sticky top-0 z-40">
               <div className="flex items-center">
                 <SidebarTrigger className="mr-4" />
