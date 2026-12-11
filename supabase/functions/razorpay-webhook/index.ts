@@ -275,7 +275,9 @@ serve(async (req) => {
       const dbOrderId = paymentEntity?.notes?.order_id;
       const rzpPaymentId = refundEntity?.payment_id || paymentEntity?.id;
 
-      let orderQuery = supabase.from("orders").select("id, status, user_id, total, address_snapshot");
+      let orderQuery = supabase
+        .from("orders")
+        .select("id, status, user_id, total, loyalty_points_redeemed, address_snapshot");
       if (dbOrderId) {
         orderQuery = orderQuery.eq("id", dbOrderId);
       } else if (rzpPaymentId) {
@@ -284,9 +286,16 @@ serve(async (req) => {
 
       const { data: existingOrder } = await orderQuery.maybeSingle();
       if (existingOrder) {
+        const refundAmountInr = refundEntity?.amount ? Number(refundEntity.amount) / 100 : Number(existingOrder.total);
         const { error: refundErr } = await supabase
           .from("orders")
-          .update({ status: "refunded" })
+          .update({
+            status: "refunded",
+            refund_id: refundEntity?.id || null,
+            refund_amount: refundAmountInr,
+            refunded_at: new Date().toISOString(),
+            refund_reason: "Razorpay webhook refund processed",
+          })
           .eq("id", existingOrder.id);
 
         if (refundErr) {
@@ -297,7 +306,25 @@ serve(async (req) => {
           });
         }
 
-        const refundAmountInr = refundEntity?.amount ? Number(refundEntity.amount) / 100 : Number(existingOrder.total);
+        if (existingOrder.user_id && existingOrder.loyalty_points_redeemed && existingOrder.loyalty_points_redeemed > 0) {
+          const { data: existingRestore } = await supabase
+            .from("loyalty_points")
+            .select("id")
+            .eq("order_id", existingOrder.id)
+            .eq("type", "adjust")
+            .gt("points", 0)
+            .maybeSingle();
+
+          if (!existingRestore) {
+            await supabase.from("loyalty_points").insert({
+              user_id: existingOrder.user_id,
+              points: existingOrder.loyalty_points_redeemed,
+              type: "adjust",
+              order_id: existingOrder.id,
+              description: "Restored loyalty points after Razorpay webhook refund",
+            });
+          }
+        }
 
         if (existingOrder.user_id) {
           await supabase.from("notifications").insert({

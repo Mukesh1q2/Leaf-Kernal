@@ -23,6 +23,7 @@ const Account = () => {
   const [reordering, setReordering] = useState<string | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<any[]>([]);
   const activeTab = searchParams.get("tab") || "profile";
   const setActiveTab = (tab: string) => setSearchParams({ tab }, { replace: true });
@@ -92,15 +93,32 @@ const Account = () => {
     setDeletingAccount(false);
   };
 
+  const userId = user?.id ?? null;
+
+  const fetchAccountOrders = async () => {
+    if (!userId) return;
+    setOrdersError(null);
+    const { data, error } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) {
+      setOrdersError("Could not load your orders right now.");
+      return;
+    }
+    setOrders(data || []);
+  };
+
   useEffect(() => {
-    if (!user) return;
-    supabase.from("profiles").select("*").eq("user_id", user.id).single().then(({ data }) => {
+    if (!userId) return;
+    supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle().then(({ data }) => {
       setProfile(data);
       if (data) setEditForm({ full_name: data.full_name || "", phone: data.phone || "" });
     });
-    supabase.from("orders").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).then(({ data }) => setOrders(data || []));
-    fetchAddresses();
-  }, [user]);
+    void fetchAccountOrders();
+    void fetchAddresses();
+  }, [userId]);
 
   const fetchAddresses = async () => {
     if (!user) return;
@@ -284,7 +302,18 @@ const Account = () => {
             {activeTab === "orders" && (
               <div>
                 <h2 className="font-heading font-semibold text-lg text-foreground mb-4">Order History</h2>
-                {orders.length === 0 ? (
+                {ordersError ? (
+                  <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-sm text-destructive flex items-center justify-between gap-3">
+                    <span>{ordersError}</span>
+                    <button
+                      type="button"
+                      onClick={fetchAccountOrders}
+                      className="px-3 py-1.5 text-xs font-semibold rounded bg-primary text-primary-foreground"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : orders.length === 0 ? (
                   <div className="text-center py-12 bg-muted rounded-xl">
                     <Package size={40} className="text-muted-foreground mx-auto mb-3" />
                     <p className="text-muted-foreground">No orders yet</p>
@@ -301,7 +330,15 @@ const Account = () => {
                         <div className="flex items-center gap-3">
                           <div className="text-right">
                             <p className="font-bold text-foreground">₹{order.total}</p>
-                            <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${order.status === "delivered" ? "bg-leaf/10 text-secondary" : order.status === "cancelled" ? "bg-destructive/10 text-destructive" : "bg-gold-light text-accent-foreground"}`}>{order.status}</span>
+                            <span className={`text-xs font-medium px-2 py-0.5 rounded-full capitalize ${
+                              order.status === "delivered"
+                                ? "bg-leaf/10 text-secondary"
+                                : order.status === "cancelled" || order.status === "refunded"
+                                ? "bg-destructive/10 text-destructive"
+                                : order.status === "pending"
+                                ? "bg-muted text-muted-foreground"
+                                : "bg-gold-light text-accent-foreground"
+                            }`}>{order.status}</span>
                           </div>
                           <Link
                             to={`/track/${order.id}`}

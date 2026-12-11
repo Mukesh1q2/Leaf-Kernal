@@ -3,105 +3,250 @@ import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
-import { FileText, Search, RefreshCw, Mail, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import {
+  FileText,
+  Search,
+  RefreshCw,
+  Mail,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Truck,
+  CreditCard,
+  Clock,
+} from "lucide-react";
 import GSTInvoice from "@/components/GSTInvoice";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
+import { useCmsAuth } from "@/components/admin/AdminLayout";
+import {
+  ORDER_STATUSES,
+  getAllowedNextOrderStatuses,
+  summarizeOrderEmailStatuses,
+  formatNotificationTypeLabel,
+} from "@/lib/orderLifecycle";
 
 const ORDERS_PAGE_SIZE = 25;
 const ORDER_LIST_COLUMNS =
   "id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, stripe_session_id, coupon_code, created_at, customer_email_status, customer_email_sent_at, customer_email_error, admin_email_status, admin_email_sent_at, admin_email_error";
 
-const statuses = ["pending", "confirmed", "shipped", "delivered", "cancelled", "refunded"];
-
-const STATUS_TO_LIFECYCLE_EMAIL: Record<string, string> = {
-  shipped: "customer_shipping_update",
-  delivered: "customer_delivery_update",
-  cancelled: "customer_cancellation",
-  refunded: "customer_refund",
-};
-
 const AdminOrders = () => {
+  const { isAdmin } = useCmsAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
-  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [emailDetailOrder, setEmailDetailOrder] = useState<any | null>(null);
-  const [confirmTransition, setConfirmTransition] = useState<{
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  // Confirm cancellation dialog
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<any | null>(null);
+
+  // Refund modal state (triggers real Razorpay server refund)
+  const [refundDialog, setRefundDialog] = useState<{
     open: boolean;
     order: any | null;
-    newStatus: string;
-  }>({ open: false, order: null, newStatus: "" });
+    reason: string;
+    submitting: boolean;
+    error: string | null;
+  }>({ open: false, order: null, reason: "", submitting: false, error: null });
+
+  // Shipped modal state (requires tracking number & carrier)
+  const [shipDialog, setShipDialog] = useState<{
+    open: boolean;
+    order: any | null;
+    carrier: string;
+    trackingId: string;
+    estimatedDelivery: string;
+    submitting: boolean;
+    error: string | null;
+  }>({
+    open: false,
+    order: null,
+    carrier: "",
+    trackingId: "",
+    estimatedDelivery: "",
+    submitting: false,
+    error: null,
+  });
+
+  // Invoice dialog with explicit loading and error states
   const [invoiceOrder, setInvoiceOrder] = useState<any>(null);
   const [invoiceItems, setInvoiceItems] = useState<any[]>([]);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+
   const { toast } = useToast();
   const debounceTimerRef = useRef<number | undefined>();
+  const fetchSeqRef = useRef(0);
 
-  const hasSearch = search.trim().length > 0;
+  // Debounce search input cleanly and reset to page 0
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   const fetchOrders = useCallback(async (silent = false) => {
+    const reqSeq = ++fetchSeqRef.current;
     if (!silent) setLoading(true);
     setLoadError(null);
+
     try {
+      const from = page * ORDERS_PAGE_SIZE;
+
+      // Primary path: Server-side search + deterministic pagination (ORDER BY created_at DESC, id DESC)
+      const { data: rpcData, error: rpcErr } = await (supabase.rpc as any)("search_admin_orders", {
+        p_status: filter,
+        p_search: debouncedSearch || null,
+        p_limit: ORDERS_PAGE_SIZE,
+        p_offset: from,
+      });
+
+      if (reqSeq !== fetchSeqRef.current) return;
+
+      if (!rpcErr && Array.isArray(rpcData)) {
+        const mapped = rpcData.map((row: any) => ({
+          ...row,
+          delivery: row.delivery_tracking_id || row.delivery_carrier
+            ? {
+                carrier: row.delivery_carrier,
+                tracking_id: row.delivery_tracking_id,
+                status: row.delivery_status,
+                estimated_delivery: row.delivery_estimated_delivery,
+              }
+            : null,
+          email_dispatches: Array.isArray(row.email_dispatches) ? row.email_dispatches : [],
+        }));
+        setOrders(mapped);
+        setTotalCount(rpcData.length > 0 ? Number(rpcData[0].total_count || rpcData.length) : 0);
+        return;
+      }
+
+      // Fallback path when RPC migration is not yet applied
+      const isMissingRpc =
+        rpcErr &&
+        (rpcErr.message.toLowerCase().includes("could not find the function") ||
+          rpcErr.message.toLowerCase().includes("does not exist"));
+
+      if (rpcErr && !isMissingRpc) {
+        throw rpcErr;
+      }
+
+      const to = from + ORDERS_PAGE_SIZE - 1;
       let query = supabase
         .from("orders")
         .select(ORDER_LIST_COLUMNS, { count: "exact" })
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
 
       if (filter !== "all") {
         query = query.eq("status", filter);
       }
 
-      if (hasSearch) {
-        query = query.limit(250);
-      } else {
-        const from = page * ORDERS_PAGE_SIZE;
-        const to = from + ORDERS_PAGE_SIZE - 1;
-        query = query.range(from, to);
+      if (debouncedSearch) {
+        const q = debouncedSearch.replace(/[,()]/g, "");
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q);
+        if (isUuid) {
+          query = query.or(`id.eq.${q},stripe_session_id.ilike.%${q}%`);
+        } else {
+          query = query.or(
+            `stripe_session_id.ilike.%${q}%,address_snapshot->>full_name.ilike.%${q}%,address_snapshot->>name.ilike.%${q}%,address_snapshot->>email.ilike.%${q}%,address_snapshot->>phone.ilike.%${q}%`
+          );
+        }
       }
 
+      query = query.range(from, to);
+
       const { data, count, error } = await query;
+      if (reqSeq !== fetchSeqRef.current) return;
+
       if (error) {
-        setLoadError(error.message || "Failed to load orders.");
-        if (!silent) toast({ title: "Failed to load orders", description: error.message, variant: "destructive" });
-        return;
+        throw error;
       }
-      setOrders(data || []);
-      setTotalCount(count ?? (data || []).length);
+
+      const rows = data || [];
+      const orderIds = rows.map((r: any) => r.id);
+
+      // Attach deliveries & durable email dispatch rows for visible page only
+      const deliveryMap = new Map<string, any>();
+      const dispatchMap = new Map<string, any[]>();
+      if (orderIds.length > 0) {
+        const [{ data: delData }, { data: dispData }] = await Promise.all([
+          (supabase.from("deliveries" as any) as any)
+            .select("order_id, carrier, tracking_id, status, estimated_delivery")
+            .in("order_id", orderIds),
+          (supabase.from("order_email_dispatches" as any) as any)
+            .select("order_id, notification_type, status, error_message, sent_at, attempts, recipient_email")
+            .in("order_id", orderIds),
+        ]);
+        if (reqSeq !== fetchSeqRef.current) return;
+
+        (delData || []).forEach((d: any) => deliveryMap.set(d.order_id, d));
+        (dispData || []).forEach((ed: any) => {
+          const arr = dispatchMap.get(ed.order_id) || [];
+          arr.push(ed);
+          dispatchMap.set(ed.order_id, arr);
+        });
+      }
+
+      setOrders(
+        rows.map((r: any) => ({
+          ...r,
+          delivery: deliveryMap.get(r.id) || null,
+          email_dispatches: dispatchMap.get(r.id) || [],
+        }))
+      );
+      setTotalCount(count ?? rows.length);
     } catch (err: any) {
-      setLoadError(err?.message || "Failed to load orders.");
+      if (reqSeq !== fetchSeqRef.current) return;
+      const msg = err?.message || "Failed to load orders.";
+      setLoadError(msg);
+      if (!silent) toast({ title: "Failed to load orders", description: msg, variant: "destructive" });
     } finally {
-      if (!silent) setLoading(false);
+      if (reqSeq === fetchSeqRef.current && !silent) {
+        setLoading(false);
+      }
     }
-  }, [filter, page, hasSearch, toast]);
+  }, [filter, page, debouncedSearch, toast]);
 
   useEffect(() => {
     void fetchOrders();
   }, [fetchOrders]);
 
+  // Keep emailDetailOrder synced after refreshes
   useEffect(() => {
+    if (!emailDetailOrder) return;
+    const latest = orders.find((o) => o.id === emailDetailOrder.id);
+    if (latest) setEmailDetailOrder(latest);
+  }, [orders, emailDetailOrder]);
+
+  useEffect(() => {
+    const debouncedReload = () => {
+      if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = window.setTimeout(() => {
+        void fetchOrders(true);
+      }, 500);
+    };
+
     const channel = supabase
       .channel("admin-orders-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        () => {
-          if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = window.setTimeout(() => {
-            void fetchOrders(true);
-          }, 500);
-        }
-      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, debouncedReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "order_email_dispatches" }, debouncedReload)
       .subscribe();
 
     return () => {
@@ -110,97 +255,226 @@ const AdminOrders = () => {
     };
   }, [fetchOrders]);
 
-  const executeStatusUpdate = async (order: any, newStatus: string) => {
-    const id = order.id;
-    const currentStatus = order.status;
-    if (newStatus === currentStatus) return;
-
-    if (newStatus === "cancelled" && (currentStatus === "shipped" || currentStatus === "delivered")) {
-      toast({
-        title: "Invalid Transition",
-        description: `Cannot cancel an order that has already been ${currentStatus}.`,
-        variant: "destructive",
+  const executeServerStatusUpdate = async (
+    order: any,
+    newStatus: string,
+    extra: { tracking_id?: string; carrier?: string; estimated_delivery?: string } = {}
+  ): Promise<boolean> => {
+    setUpdatingOrderId(order.id);
+    try {
+      const { data, error } = await supabase.functions.invoke("admin-order-action", {
+        body: {
+          action: "update_status",
+          order_id: order.id,
+          new_status: newStatus,
+          ...extra,
+        },
       });
-      return;
-    }
 
-    const { error } = await supabase.from("orders").update({ status: newStatus }).eq("id", id);
-    if (error) {
-      toast({
-        title: "Update Failed",
-        description: error.message,
-        variant: "destructive",
-      });
-      return;
-    }
-
-    let emailSuffix = "";
-    const lifecycleEvent = STATUS_TO_LIFECYCLE_EMAIL[newStatus];
-    if (lifecycleEvent && currentStatus !== "pending") {
-      try {
-        const { data: emailRes, error: emailErr } = await supabase.functions.invoke("send-order-notification", {
-          body: {
-            action: "lifecycle_email",
-            order_id: id,
-            event_type: lifecycleEvent,
-          },
-        });
-        if (emailErr || emailRes?.result?.status === "failed") {
-          emailSuffix = " (customer email notification failed — check email settings)";
-        } else if (emailRes?.result?.status === "sent") {
-          emailSuffix = " & customer emailed";
-        }
-      } catch {
-        emailSuffix = " (could not reach notification service)";
+      if (error || data?.error) {
+        throw new Error(data?.error || error?.message || "Status update failed.");
       }
-    }
 
-    toast({ title: `Order updated to ${newStatus}${emailSuffix}` });
-    fetchOrders();
+      const emailStatus = data?.email_result?.status;
+      const emailSuffix =
+        emailStatus === "sent"
+          ? " & customer emailed"
+          : emailStatus === "failed"
+          ? " (customer email failed — saved in Outbox for retry)"
+          : "";
+
+      toast({ title: `Order updated to ${newStatus}${emailSuffix}` });
+      await fetchOrders(true);
+      return true;
+    } catch (err: any) {
+      toast({
+        title: "Status Update Failed",
+        description: err?.message || "Could not update order status.",
+        variant: "destructive",
+      });
+      return false;
+    } finally {
+      setUpdatingOrderId(null);
+    }
   };
 
   const requestStatusChange = (order: any, newStatus: string) => {
     if (newStatus === order.status) return;
-    if (newStatus === "cancelled" || newStatus === "refunded") {
-      setConfirmTransition({ open: true, order, newStatus });
+
+    const allowed = getAllowedNextOrderStatuses(order.status, {
+      isAdmin,
+      hasPaymentRef: Boolean(order.stripe_session_id),
+    });
+    if (!allowed.includes(newStatus)) {
+      toast({
+        title: "Transition Not Permitted",
+        description: `Cannot change order from "${order.status}" to "${newStatus}".`,
+        variant: "destructive",
+      });
       return;
     }
-    executeStatusUpdate(order, newStatus);
+
+    if (newStatus === "refunded") {
+      setRefundDialog({
+        open: true,
+        order,
+        reason: "",
+        submitting: false,
+        error: null,
+      });
+      return;
+    }
+
+    if (newStatus === "shipped") {
+      setShipDialog({
+        open: true,
+        order,
+        carrier: order.delivery?.carrier || "",
+        trackingId: order.delivery?.tracking_id || "",
+        estimatedDelivery: order.delivery?.estimated_delivery
+          ? String(order.delivery.estimated_delivery).slice(0, 10)
+          : "",
+        submitting: false,
+        error: null,
+      });
+      return;
+    }
+
+    if (newStatus === "cancelled") {
+      setConfirmCancelOrder(order);
+      return;
+    }
+
+    void executeServerStatusUpdate(order, newStatus);
   };
 
-  const retryOrderEmail = async (orderId: string) => {
-    setRetryingId(orderId);
+  const submitShipDialog = async () => {
+    if (!shipDialog.order) return;
+    const carrier = shipDialog.carrier.trim();
+    const trackingId = shipDialog.trackingId.trim();
+    if (!carrier || !trackingId) {
+      setShipDialog((p) => ({
+        ...p,
+        error: "Both Carrier name and Tracking Number / AWB are required before marking an order shipped.",
+      }));
+      return;
+    }
+
+    setShipDialog((p) => ({ ...p, submitting: true, error: null }));
+    const ok = await executeServerStatusUpdate(shipDialog.order, "shipped", {
+      carrier,
+      tracking_id: trackingId,
+      estimated_delivery: shipDialog.estimatedDelivery.trim() || undefined,
+    });
+    if (ok) {
+      setShipDialog((p) => ({ ...p, open: false, submitting: false }));
+    } else {
+      setShipDialog((p) => ({
+        ...p,
+        submitting: false,
+        error: "Could not mark order shipped. Please verify details and try again.",
+      }));
+    }
+  };
+
+  const submitRefundDialog = async () => {
+    if (!refundDialog.order) return;
+    setRefundDialog((p) => ({ ...p, submitting: true, error: null }));
+    setUpdatingOrderId(refundDialog.order.id);
+    try {
+      const { data, error } = await supabase.functions.invoke("admin-order-action", {
+        body: {
+          action: "refund_order",
+          order_id: refundDialog.order.id,
+          reason: refundDialog.reason.trim() || "Admin-initiated full refund",
+        },
+      });
+
+      if (error || data?.error) {
+        throw new Error(data?.error || error?.message || "Gateway refund request failed.");
+      }
+
+      const mailStatus = data?.email_result?.status;
+      toast({
+        title: "Razorpay Refund Issued",
+        description: `Refund ${data.refund_id || ""} processed for ₹${Number(data.refund_amount || refundDialog.order.total).toFixed(2)}.${
+          mailStatus === "failed" ? " Refund email failed — queued in outbox for retry." : ""
+        }`,
+      });
+      setRefundDialog({ open: false, order: null, reason: "", submitting: false, error: null });
+      await fetchOrders(true);
+    } catch (err: any) {
+      const msg = err?.message || "Could not process payment refund.";
+      setRefundDialog((p) => ({ ...p, submitting: false, error: msg }));
+      toast({ title: "Refund Failed", description: msg, variant: "destructive" });
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
+  const retryOrderEmail = async (orderId: string, notificationType?: string) => {
+    const key = notificationType ? `${orderId}:${notificationType}` : orderId;
+    setRetryingKey(key);
     try {
       const { data, error } = await supabase.functions.invoke("send-order-notification", {
-        body: { action: "retry_confirmation", order_id: orderId },
+        body: {
+          action: "retry_order_emails",
+          order_id: orderId,
+          ...(notificationType ? { notification_type: notificationType } : {}),
+        },
       });
-      if (error) {
-        toast({ title: "Retry Failed", description: error.message, variant: "destructive" });
-      } else {
-        const custStatus = data?.result?.customer?.status;
-        const adminStatus = data?.result?.admin?.status;
+      if (error || data?.error) {
         toast({
-          title: "Notification Dispatch Attempted",
-          description: `Customer: ${custStatus || "unknown"} · Admin: ${adminStatus || "unknown"}`,
-          variant: custStatus === "failed" || adminStatus === "failed" ? "destructive" : "default",
+          title: "Retry Failed",
+          description: data?.error || error?.message || "Could not reach notification service.",
+          variant: "destructive",
+        });
+      } else {
+        const resultsMap = data?.results || {};
+        const entries = Object.entries(resultsMap);
+        const failedCount = entries.filter(([, v]: any) => v?.status === "failed").length;
+        const sentCount = entries.filter(([, v]: any) => v?.status === "sent").length;
+        toast({
+          title: failedCount > 0 ? "Email Retry Partially Failed" : "Email Dispatches Completed",
+          description:
+            entries.length > 0
+              ? `Sent: ${sentCount} · Failed: ${failedCount}`
+              : "No pending/failed email dispatches needed retry.",
+          variant: failedCount > 0 ? "destructive" : "default",
         });
       }
-      await fetchOrders();
+      await fetchOrders(true);
     } catch (e: any) {
-      toast({ title: "Retry Failed", description: e.message, variant: "destructive" });
+      toast({ title: "Retry Failed", description: e?.message || "Error retrying email", variant: "destructive" });
     } finally {
-      setRetryingId(null);
+      setRetryingKey(null);
     }
   };
 
   const viewInvoice = async (order: any) => {
-    const { data } = await supabase
-      .from("order_items")
-      .select("id, order_id, product_id, product_name, price, quantity")
-      .eq("order_id", order.id);
     setInvoiceOrder(order);
-    setInvoiceItems(data || []);
+    setInvoiceItems([]);
+    setInvoiceError(null);
+    setInvoiceLoading(true);
     setInvoiceOpen(true);
+
+    try {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select("id, order_id, product_id, product_name, price, quantity")
+        .eq("order_id", order.id);
+
+      if (error) {
+        throw error;
+      }
+      setInvoiceItems(data || []);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to load line items for this invoice.";
+      setInvoiceError(msg);
+      toast({ title: "Invoice Load Failed", description: msg, variant: "destructive" });
+    } finally {
+      setInvoiceLoading(false);
+    }
   };
 
   const getCustomerSummary = (o: any) => {
@@ -212,20 +486,6 @@ const AdminOrders = () => {
     };
   };
 
-  const filtered = orders.filter((o) => {
-    const matchesStatus = filter === "all" || o.status === filter;
-    if (!matchesStatus) return false;
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const cust = getCustomerSummary(o);
-    return (
-      o.id.toLowerCase().includes(q) ||
-      cust.name.toLowerCase().includes(q) ||
-      cust.email.toLowerCase().includes(q) ||
-      cust.phone.toLowerCase().includes(q)
-    );
-  });
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -235,9 +495,12 @@ const AdminOrders = () => {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search order ID, customer, email..."
-              className="pl-9 w-full sm:w-64"
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
+              placeholder="Search order ID, customer, email, AWB..."
+              className="pl-9 w-full sm:w-72"
             />
           </div>
           <Select
@@ -252,7 +515,7 @@ const AdminOrders = () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Orders</SelectItem>
-              {statuses.map((s) => (
+              {ORDER_STATUSES.map((s) => (
                 <SelectItem key={s} value={s} className="capitalize">
                   {s}
                 </SelectItem>
@@ -282,20 +545,30 @@ const AdminOrders = () => {
             <TableBody>
               {loading ? (
                 <AdminTableLoadingRows colSpan={8} />
+              ) : orders.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
+                    No orders found.
+                  </TableCell>
+                </TableRow>
               ) : (
-                filtered.map((o) => {
+                orders.map((o) => {
                   const cust = getCustomerSummary(o);
-                  const emailHasFailure =
-                    o.customer_email_status === "failed" || o.admin_email_status === "failed";
-                  const canRetryEmail =
-                    o.status !== "pending" &&
-                    (emailHasFailure ||
-                      o.customer_email_status === "pending" ||
-                      o.admin_email_status === "pending");
+                  const emailSummary = summarizeOrderEmailStatuses(o);
+                  const allowedNext = getAllowedNextOrderStatuses(o.status, {
+                    isAdmin,
+                    hasPaymentRef: Boolean(o.stripe_session_id),
+                  });
+                  const isBusy = updatingOrderId === o.id;
 
                   return (
                     <TableRow key={o.id}>
-                      <TableCell className="font-mono text-xs">{o.id.slice(0, 8)}...</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        <div>{o.id.slice(0, 8)}...</div>
+                        {o.delivery?.tracking_id && (
+                          <div className="text-[10px] text-muted-foreground">AWB: {o.delivery.tracking_id}</div>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <div className="text-xs">
                           <div className="font-medium text-foreground">{cust.name}</div>
@@ -322,6 +595,9 @@ const AdminOrders = () => {
                         >
                           {o.status}
                         </span>
+                        {o.status === "refunded" && o.refund_id && (
+                          <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{o.refund_id}</div>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
@@ -329,39 +605,41 @@ const AdminOrders = () => {
                             type="button"
                             onClick={() => setEmailDetailOrder(o)}
                             className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded border ${
-                              emailHasFailure
+                              emailSummary.hasFailure
                                 ? "bg-destructive/10 text-destructive border-destructive/30"
-                                : o.customer_email_status === "sent" && o.admin_email_status === "sent"
-                                ? "bg-green-50 text-green-800 border-green-200"
+                                : emailSummary.isAllSent
+                                ? "bg-green-50 text-green-800 border-green-200 dark:bg-green-950/30 dark:text-green-300 dark:border-green-800/40"
+                                : emailSummary.isPartial
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800/40"
                                 : "bg-muted text-muted-foreground border-border"
                             }`}
-                            title="Inspect email delivery details"
+                            title="Inspect per-recipient email outbox"
                           >
-                            {emailHasFailure ? (
-                              <AlertCircle className="h-3 w-3" />
-                            ) : o.customer_email_status === "sent" && o.admin_email_status === "sent" ? (
-                              <CheckCircle2 className="h-3 w-3" />
+                            {emailSummary.hasFailure ? (
+                              <AlertCircle className="h-3 w-3 shrink-0" />
+                            ) : emailSummary.isAllSent ? (
+                              <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            ) : emailSummary.isPartial ? (
+                              <Clock className="h-3 w-3 shrink-0" />
                             ) : (
-                              <Mail className="h-3 w-3" />
+                              <Mail className="h-3 w-3 shrink-0" />
                             )}
-                            <span>
-                              {emailHasFailure
-                                ? "Failed"
-                                : o.customer_email_status === "sent" && o.admin_email_status === "sent"
-                                ? "Sent"
-                                : o.customer_email_status || "pending"}
+                            <span>{emailSummary.overallLabel}</span>
+                            <span className="opacity-75 text-[10px]">
+                              (C:{emailSummary.customerStatus === "sent" ? "✓" : emailSummary.customerStatus === "failed" ? "!" : "…"} · A:
+                              {emailSummary.adminStatus === "sent" ? "✓" : emailSummary.adminStatus === "failed" ? "!" : "…"})
                             </span>
                           </button>
-                          {canRetryEmail && (
+                          {emailSummary.hasRetryable && (
                             <Button
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
-                              disabled={retryingId === o.id}
+                              disabled={retryingKey === o.id}
                               onClick={() => retryOrderEmail(o.id)}
-                              title="Retry order confirmation email"
+                              title="Retry pending/failed outbox emails"
                             >
-                              {retryingId === o.id ? (
+                              {retryingKey === o.id ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
                                 <RefreshCw className="h-3.5 w-3.5" />
@@ -371,22 +649,28 @@ const AdminOrders = () => {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Select value={o.status} onValueChange={(v) => requestStatusChange(o, v)}>
-                          <SelectTrigger className="w-32 h-8 text-xs">
-                            <SelectValue />
+                        <Select
+                          value={o.status}
+                          disabled={isBusy || allowedNext.length === 0}
+                          onValueChange={(v) => requestStatusChange(o, v)}
+                        >
+                          <SelectTrigger className="w-36 h-8 text-xs">
+                            {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SelectValue />}
                           </SelectTrigger>
                           <SelectContent>
-                            {statuses.map((s) => {
-                              const isCancellationBlocked =
-                                s === "cancelled" && (o.status === "shipped" || o.status === "delivered");
+                            <SelectItem value={o.status} className="capitalize text-xs">
+                              {o.status}
+                            </SelectItem>
+                            {ORDER_STATUSES.filter((s) => s !== o.status).map((s) => {
+                              const permitted = allowedNext.includes(s);
                               return (
                                 <SelectItem
                                   key={s}
                                   value={s}
-                                  disabled={isCancellationBlocked}
+                                  disabled={!permitted}
                                   className="capitalize text-xs"
                                 >
-                                  {s} {isCancellationBlocked ? "(Locked)" : ""}
+                                  {s} {!permitted ? "(Locked)" : ""}
                                 </SelectItem>
                               );
                             })}
@@ -402,107 +686,272 @@ const AdminOrders = () => {
                   );
                 })
               )}
-              {!loading && filtered.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
-                    No orders found.
-                  </TableCell>
-                </TableRow>
-              )}
             </TableBody>
           </Table>
-          {!hasSearch && (
-            <AdminPaginationBar
-              page={page}
-              pageSize={ORDERS_PAGE_SIZE}
-              totalCount={totalCount}
-              onPageChange={setPage}
-              loading={loading}
-            />
-          )}
+          <AdminPaginationBar
+            page={page}
+            pageSize={ORDERS_PAGE_SIZE}
+            totalCount={totalCount}
+            onPageChange={setPage}
+            loading={loading}
+          />
         </CardContent>
       </Card>
 
-      {/* Email Status Details Dialog */}
+      {/* Email Dispatch Outbox Dialog */}
       <Dialog open={Boolean(emailDetailOrder)} onOpenChange={(open) => !open && setEmailDetailOrder(null)}>
         <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Email Delivery Status (#{emailDetailOrder?.id?.slice(0, 8).toUpperCase()})</DialogTitle>
+            <DialogTitle>Email Dispatch Outbox (#{emailDetailOrder?.id?.slice(0, 8).toUpperCase()})</DialogTitle>
+            <DialogDescription>
+              Durable per-notification delivery log across confirmation, admin alert, and lifecycle emails.
+            </DialogDescription>
           </DialogHeader>
-          {emailDetailOrder && (
-            <div className="space-y-4 text-sm">
-              <div className="p-3 rounded-lg border border-border space-y-1">
-                <div className="font-semibold">Customer Confirmation</div>
-                <div>
-                  Status: <span className="font-mono capitalize">{emailDetailOrder.customer_email_status || "pending"}</span>
-                </div>
-                {emailDetailOrder.customer_email_sent_at && (
-                  <div className="text-xs text-muted-foreground">
-                    Sent at: {new Date(emailDetailOrder.customer_email_sent_at).toLocaleString()}
-                  </div>
-                )}
-                {emailDetailOrder.customer_email_error && (
-                  <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-1">
-                    {emailDetailOrder.customer_email_error}
-                  </div>
+          {emailDetailOrder && (() => {
+            const summary = summarizeOrderEmailStatuses(emailDetailOrder);
+            return (
+              <div className="space-y-3 text-sm">
+                {summary.allDispatches.map((d) => {
+                  const rowKey = `${emailDetailOrder.id}:${d.notification_type}`;
+                  const canRetryRow = emailDetailOrder.status !== "pending" && d.status !== "sent" && d.status !== "skipped";
+                  return (
+                    <div key={d.notification_type} className="p-3 rounded-lg border border-border space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-xs">{formatNotificationTypeLabel(d.notification_type)}</span>
+                        <span
+                          className={`text-[11px] font-mono capitalize px-2 py-0.5 rounded ${
+                            d.status === "sent"
+                              ? "bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-300"
+                              : d.status === "failed"
+                              ? "bg-destructive/10 text-destructive"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {d.status}
+                        </span>
+                      </div>
+                      {d.recipient_email && (
+                        <div className="text-xs text-muted-foreground">To: {d.recipient_email}</div>
+                      )}
+                      {d.sent_at && (
+                        <div className="text-xs text-muted-foreground">
+                          Sent at: {new Date(d.sent_at).toLocaleString()}
+                        </div>
+                      )}
+                      {d.error_message && (
+                        <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-1">
+                          {d.error_message}
+                        </div>
+                      )}
+                      {canRetryRow && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-1 h-7 text-xs"
+                          disabled={retryingKey === rowKey}
+                          onClick={() => retryOrderEmail(emailDetailOrder.id, d.notification_type)}
+                        >
+                          {retryingKey === rowKey ? (
+                            <><Loader2 className="h-3 w-3 animate-spin mr-1.5" /> Retrying...</>
+                          ) : (
+                            <><RefreshCw className="h-3 w-3 mr-1.5" /> Retry This Email</>
+                          )}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {summary.hasRetryable && (
+                  <Button
+                    className="w-full"
+                    disabled={retryingKey === emailDetailOrder.id}
+                    onClick={() => retryOrderEmail(emailDetailOrder.id)}
+                  >
+                    {retryingKey === emailDetailOrder.id ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin mr-2" /> Retrying All...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-4 w-4 mr-2" /> Retry All Pending / Failed Emails
+                      </>
+                    )}
+                  </Button>
                 )}
               </div>
-              <div className="p-3 rounded-lg border border-border space-y-1">
-                <div className="font-semibold">Admin New-Order Alert</div>
-                <div>
-                  Status: <span className="font-mono capitalize">{emailDetailOrder.admin_email_status || "pending"}</span>
-                </div>
-                {emailDetailOrder.admin_email_sent_at && (
-                  <div className="text-xs text-muted-foreground">
-                    Sent at: {new Date(emailDetailOrder.admin_email_sent_at).toLocaleString()}
-                  </div>
-                )}
-                {emailDetailOrder.admin_email_error && (
-                  <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-1">
-                    {emailDetailOrder.admin_email_error}
-                  </div>
-                )}
-              </div>
-              {emailDetailOrder.status !== "pending" && (
-                <Button
-                  className="w-full"
-                  disabled={retryingId === emailDetailOrder.id}
-                  onClick={() => retryOrderEmail(emailDetailOrder.id)}
-                >
-                  {retryingId === emailDetailOrder.id ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" /> Retrying...
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="h-4 w-4 mr-2" /> Retry Pending / Failed Confirmations
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-          )}
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
-      {/* Confirm Cancel / Refund */}
+      {/* Shipped Tracking Requirement Dialog */}
+      <Dialog
+        open={shipDialog.open}
+        onOpenChange={(open) => !shipDialog.submitting && setShipDialog((p) => ({ ...p, open }))}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Truck className="h-5 w-5 text-primary" /> Shipment &amp; Tracking Details
+            </DialogTitle>
+            <DialogDescription>
+              Order #{shipDialog.order?.id?.slice(0, 8).toUpperCase()} requires courier carrier and tracking ID before marking shipped.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="ship-carrier">Courier / Carrier Name *</Label>
+              <Input
+                id="ship-carrier"
+                value={shipDialog.carrier}
+                onChange={(e) => setShipDialog((p) => ({ ...p, carrier: e.target.value, error: null }))}
+                placeholder="e.g. Bigship / Delhivery / BlueDart"
+              />
+            </div>
+            <div>
+              <Label htmlFor="ship-awb">Tracking Number / AWB *</Label>
+              <Input
+                id="ship-awb"
+                value={shipDialog.trackingId}
+                onChange={(e) => setShipDialog((p) => ({ ...p, trackingId: e.target.value, error: null }))}
+                placeholder="Enter courier tracking number"
+                className="font-mono"
+              />
+            </div>
+            <div>
+              <Label htmlFor="ship-eta">Estimated Delivery Date (Optional)</Label>
+              <Input
+                id="ship-eta"
+                type="date"
+                value={shipDialog.estimatedDelivery}
+                onChange={(e) => setShipDialog((p) => ({ ...p, estimatedDelivery: e.target.value }))}
+              />
+            </div>
+            {shipDialog.error && (
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive">
+                {shipDialog.error}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={shipDialog.submitting}
+              onClick={() => setShipDialog((p) => ({ ...p, open: false }))}
+            >
+              Cancel
+            </Button>
+            <Button disabled={shipDialog.submitting} onClick={submitShipDialog}>
+              {shipDialog.submitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Confirm & Mark Shipped"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Server-Side Razorpay Refund Dialog */}
+      <Dialog
+        open={refundDialog.open}
+        onOpenChange={(open) => !refundDialog.submitting && setRefundDialog((p) => ({ ...p, open }))}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <CreditCard className="h-5 w-5" /> Issue Razorpay Refund
+            </DialogTitle>
+            <DialogDescription>
+              This calls the Razorpay Refund API for order #{refundDialog.order?.id?.slice(0, 8).toUpperCase()}. The order will be marked refunded only after Razorpay confirms the refund.
+            </DialogDescription>
+          </DialogHeader>
+          {refundDialog.order && (
+            <div className="space-y-4">
+              <div className="p-3 rounded-lg bg-muted text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Refund Amount</span>
+                  <span className="font-bold text-foreground">₹{Number(refundDialog.order.total).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Payment Reference</span>
+                  <span className="font-mono text-foreground">{refundDialog.order.stripe_session_id || "None"}</span>
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="refund-reason">Refund Reason (for audit &amp; customer email)</Label>
+                <Textarea
+                  id="refund-reason"
+                  rows={2}
+                  value={refundDialog.reason}
+                  onChange={(e) => setRefundDialog((p) => ({ ...p, reason: e.target.value, error: null }))}
+                  placeholder="e.g. Customer requested cancellation / Damaged in transit"
+                />
+              </div>
+              {refundDialog.error && (
+                <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive">
+                  {refundDialog.error}
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={refundDialog.submitting}
+              onClick={() => setRefundDialog((p) => ({ ...p, open: false }))}
+            >
+              Cancel
+            </Button>
+            <Button variant="destructive" disabled={refundDialog.submitting} onClick={submitRefundDialog}>
+              {refundDialog.submitting ? (
+                <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Processing Refund...</>
+              ) : (
+                "Process Gateway Refund"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Order Cancellation */}
       <ConfirmDialog
-        open={confirmTransition.open}
-        onOpenChange={(open) => setConfirmTransition((p) => ({ ...p, open }))}
-        title={`Confirm Order ${confirmTransition.newStatus === "refunded" ? "Refund" : "Cancellation"}`}
-        description={`Are you sure you want to mark order #${confirmTransition.order?.id?.slice(0, 8).toUpperCase()} as "${confirmTransition.newStatus}"? This will record the update and notify the customer by email if configured.`}
-        confirmText={`Mark as ${confirmTransition.newStatus}`}
+        open={Boolean(confirmCancelOrder)}
+        onOpenChange={(open) => !open && setConfirmCancelOrder(null)}
+        title="Confirm Order Cancellation"
+        description={`Are you sure you want to cancel order #${confirmCancelOrder?.id?.slice(0, 8).toUpperCase()}?`}
+        confirmText="Cancel Order"
         variant="destructive"
         onConfirm={() => {
-          const target = confirmTransition;
-          setConfirmTransition({ open: false, order: null, newStatus: "" });
-          if (target.order) executeStatusUpdate(target.order, target.newStatus);
+          const target = confirmCancelOrder;
+          setConfirmCancelOrder(null);
+          if (target) void executeServerStatusUpdate(target, "cancelled");
         }}
       />
 
+      {/* GST Invoice Dialog with Loading & Error States */}
       <Dialog open={invoiceOpen} onOpenChange={setInvoiceOpen}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          {invoiceOrder && <GSTInvoice order={invoiceOrder} items={invoiceItems} onClose={() => setInvoiceOpen(false)} />}
+          {invoiceLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <span className="text-sm">Loading invoice line items...</span>
+            </div>
+          ) : invoiceError ? (
+            <div className="py-8 text-center space-y-4">
+              <AlertCircle className="h-8 w-8 text-destructive mx-auto" />
+              <div>
+                <h3 className="font-heading font-semibold text-base text-foreground">Could Not Load Invoice</h3>
+                <p className="text-xs text-muted-foreground mt-1">{invoiceError}</p>
+              </div>
+              {invoiceOrder && (
+                <Button size="sm" onClick={() => viewInvoice(invoiceOrder)}>
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Retry
+                </Button>
+              )}
+            </div>
+          ) : (
+            invoiceOrder && (
+              <GSTInvoice order={invoiceOrder} items={invoiceItems} onClose={() => setInvoiceOpen(false)} />
+            )
+          )}
         </DialogContent>
       </Dialog>
     </div>

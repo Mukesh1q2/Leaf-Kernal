@@ -65,11 +65,105 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const orderId = body.order_id;
-    const action = body.action; // 'retry_confirmation' | 'lifecycle_email'
+    const action = body.action; // 'retry_confirmation' | 'lifecycle_email' | 'retry_order_emails'
 
     if (!orderId) {
       return new Response(JSON.stringify({ error: "order_id is required" }), {
         status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (action === "retry_order_emails") {
+      const targetType = body.notification_type ? String(body.notification_type) : null;
+      const [{ data: orderRow }, { data: deliveryRow }, { data: dispatches }] = await Promise.all([
+        supabase
+          .from("orders")
+          .select("id, status, total, stripe_session_id, address_snapshot, refund_reason, refund_amount")
+          .eq("id", orderId)
+          .maybeSingle(),
+        supabase
+          .from("deliveries" as any)
+          .select("tracking_id, carrier")
+          .eq("order_id", orderId)
+          .maybeSingle(),
+        supabase
+          .from("order_email_dispatches")
+          .select("notification_type, status")
+          .eq("order_id", orderId),
+      ]);
+
+      if (!orderRow) {
+        return new Response(JSON.stringify({ error: "Order not found" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const recipientEmail = (orderRow.address_snapshot as any)?.email;
+      const results: Record<string, any> = {};
+
+      const needsConfirmationRetry =
+        (!targetType ||
+          targetType === "customer_confirmation" ||
+          targetType === "admin_notification") &&
+        orderRow.status !== "pending";
+
+      if (needsConfirmationRetry) {
+        const batch = await processOrderEmailNotifications({
+          orderId,
+          recipientEmail,
+          paymentId: orderRow.stripe_session_id || "Verified",
+          supabase,
+        });
+        results.customer_confirmation = batch.customer;
+        results.admin_notification = batch.admin;
+      }
+
+      const lifecycleTypes = (dispatches || [])
+        .filter((d: any) =>
+          [
+            "customer_shipping_update",
+            "customer_delivery_update",
+            "customer_cancellation",
+            "customer_refund",
+          ].includes(d.notification_type)
+        )
+        .filter((d: any) => (targetType ? d.notification_type === targetType : d.status !== "sent"))
+        .map((d: any) => d.notification_type);
+
+      if (
+        targetType &&
+        [
+          "customer_shipping_update",
+          "customer_delivery_update",
+          "customer_cancellation",
+          "customer_refund",
+        ].includes(targetType) &&
+        !lifecycleTypes.includes(targetType)
+      ) {
+        lifecycleTypes.push(targetType);
+      }
+
+      for (const notifType of lifecycleTypes) {
+        results[notifType] = await sendOrderLifecycleNotification({
+          orderId,
+          eventType: notifType,
+          recipientEmail,
+          trackingId: deliveryRow?.tracking_id || body.tracking_id || null,
+          carrier: deliveryRow?.carrier || body.carrier || null,
+          reason: orderRow.refund_reason || body.reason || null,
+          refundAmount:
+            orderRow.refund_amount != null
+              ? Number(orderRow.refund_amount)
+              : Number(orderRow.total || 0),
+          supabase,
+        });
+      }
+
+      const hasFailure = Object.values(results).some((r: any) => r?.status === "failed");
+      return new Response(JSON.stringify({ success: !hasFailure, results }), {
+        status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

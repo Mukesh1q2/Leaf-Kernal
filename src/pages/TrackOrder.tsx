@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useParams, useSearchParams, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,8 +19,10 @@ import {
   RefreshCw,
   MapPin,
   Calendar,
-  ShieldCheck,
-  RotateCcw,
+  Copy,
+  Check,
+  AlertCircle,
+  CreditCard,
 } from "lucide-react";
 import { format } from "date-fns";
 import {
@@ -93,6 +95,12 @@ const TrackOrder = () => {
   // Bigship Live Tracking state for active order
   const [bigshipTracking, setBigshipTracking] = useState<BigshipTrackingResult | null>(null);
   const [bigshipLoading, setBigshipLoading] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [copiedAwb, setCopiedAwb] = useState(false);
+
+  const userId = user?.id ?? null;
+  const awbParam = searchParams.get("awb") || "";
+  const emailParam = searchParams.get("email") || "";
 
   const loadBigshipForDelivery = async (awbNumber: string) => {
     if (!awbNumber) return;
@@ -187,59 +195,83 @@ const TrackOrder = () => {
     }
   };
 
-  useEffect(() => {
-    (async () => {
-      // 1. If AWB parameter is present in URL, auto-track directly
-      const awbParam = searchParams.get("awb");
-      if (awbParam) {
-        setSearchMode("awb");
-        setAwbInput(awbParam);
-        setAwbSearching(true);
+  const loadTrackingPage = useCallback(async () => {
+    setOrder(null);
+    setDelivery(null);
+    setBigshipTracking(null);
+    setOrderError(null);
+    setAwbError(null);
+
+    // 1. If AWB parameter is present in URL, auto-track directly
+    if (awbParam) {
+      setSearchMode("awb");
+      setAwbInput(awbParam);
+      setAwbSearching(true);
+      try {
         const res = await fetchBigshipTracking(awbParam);
         if (res.success) {
           setAwbResult(res);
         } else {
           setAwbError(res.error || "Shipment not found.");
         }
+      } catch {
+        setAwbError("Could not reach Bigship tracking service.");
+      } finally {
         setAwbSearching(false);
         setLoading(false);
-        return;
       }
+      return;
+    }
 
-      // 2. If user is signed in, query their authenticated order with order items
-      if (user && orderId) {
-        setLoading(true);
-        const { data: o } = await supabase
-          .from("orders")
-          .select("*, order_items(*)")
-          .eq("id", orderId)
-          .maybeSingle();
-        setOrder(o);
-        const { data: d } = await (supabase.from("deliveries" as any) as any)
-          .select("*")
-          .eq("order_id", orderId)
-          .maybeSingle();
-        setDelivery(d);
+    // 2. If user is signed in, query their authenticated order with order items
+    if (userId && orderId) {
+      setLoading(true);
+      try {
+        const [{ data: o, error: oErr }, { data: d, error: dErr }] = await Promise.all([
+          supabase
+            .from("orders")
+            .select("*, order_items(*)")
+            .eq("id", orderId)
+            .maybeSingle(),
+          (supabase.from("deliveries" as any) as any)
+            .select("*")
+            .eq("order_id", orderId)
+            .maybeSingle(),
+        ]);
 
-        if (d?.tracking_id) {
-          loadBigshipForDelivery(d.tracking_id);
+        if (oErr) {
+          setOrderError("Unable to load order tracking details right now. Please try again.");
+          return;
         }
+        setOrder(o);
+        if (!dErr) {
+          setDelivery(d);
+          if (d?.tracking_id && o && !["cancelled", "refunded", "pending"].includes(o.status)) {
+            void loadBigshipForDelivery(d.tracking_id);
+          }
+        }
+      } catch {
+        setOrderError("Unable to load order tracking details right now. Please try again.");
+      } finally {
         setLoading(false);
-        return;
       }
+      return;
+    }
 
-      // 3. If unauthenticated but email param and orderId are present in URL, try guest lookup
-      const emailParam = searchParams.get("email");
-      if (!user && orderId && emailParam) {
-        setLoading(true);
-        await fetchGuestOrder(orderId, emailParam);
-        setLoading(false);
-        return;
-      }
-
+    // 3. If unauthenticated but email param and orderId are present in URL, try guest lookup
+    if (!userId && orderId && emailParam) {
+      setLoading(true);
+      await fetchGuestOrder(orderId, emailParam);
       setLoading(false);
-    })();
-  }, [orderId, user]);
+      return;
+    }
+
+    setLoading(false);
+  }, [orderId, userId, awbParam, emailParam]);
+
+  useEffect(() => {
+    void loadTrackingPage();
+  }, [loadTrackingPage]);
 
   useEffect(() => {
     if (!orderId) return;
@@ -275,10 +307,23 @@ const TrackOrder = () => {
     };
   }, [orderId]);
 
+  const isOrderClosed = order?.status === "cancelled" || order?.status === "refunded" || order?.status === "pending";
   // Compute active stage using Bigship live status if available, fallback to delivery/order
-  const liveStatus = bigshipTracking?.mappedStatus || delivery?.status || (order?.status === "delivered" ? "delivered" : order?.status === "shipped" ? "shipped" : "placed");
+  const liveStatus = isOrderClosed
+    ? order?.status
+    : bigshipTracking?.mappedStatus || delivery?.status || (order?.status === "delivered" ? "delivered" : order?.status === "shipped" ? "shipped" : "placed");
   const currentIdx = Math.max(0, STEPS.findIndex((s) => s.key === liveStatus));
   const isOverallLoading = authLoading || loading;
+
+  const copyTrackingId = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedAwb(true);
+      setTimeout(() => setCopiedAwb(false), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
 
   const handleGuestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,6 +358,19 @@ const TrackOrder = () => {
           <div className="py-12 text-center text-muted-foreground animate-pulse flex items-center justify-center gap-2">
             <Loader2 size={18} className="animate-spin text-secondary" />
             <span>Verifying order & tracking details…</span>
+          </div>
+        ) : orderError ? (
+          <div className="bg-card border border-destructive/20 rounded-2xl p-8 max-w-lg mx-auto my-8 text-center space-y-4">
+            <AlertCircle size={36} className="text-destructive mx-auto" />
+            <h2 className="text-lg font-heading font-bold text-foreground">Could Not Load Order Tracking</h2>
+            <p className="text-sm text-muted-foreground">{orderError}</p>
+            <button
+              type="button"
+              onClick={loadTrackingPage}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground text-sm font-semibold rounded-lg hover:bg-forest-light transition-colors"
+            >
+              <RefreshCw size={14} /> Try Again
+            </button>
           </div>
         ) : !order && !awbResult ? (
           <div className="bg-card border rounded-2xl p-6 md:p-8 max-w-lg mx-auto my-8 space-y-6 shadow-sm">
@@ -663,6 +721,29 @@ const TrackOrder = () => {
                   This order has been cancelled and will not be dispatched. If payment was completed, any eligible refund will be credited in accordance with our policy.
                 </p>
               </div>
+            ) : order.status === "refunded" ? (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-6 mb-6 text-center space-y-2">
+                <CreditCard size={28} className="text-amber-600 mx-auto" />
+                <p className="text-lg font-heading font-bold text-foreground">Order Refunded</p>
+                <p className="text-sm text-muted-foreground">
+                  A refund of ₹{Number(order.refund_amount || order.total || 0).toFixed(2)} has been processed to your original payment method.
+                </p>
+                {(order.refund_id || order.refunded_at) && (
+                  <p className="text-xs font-mono text-muted-foreground">
+                    {order.refund_id ? `Refund Ref: ${order.refund_id}` : ""}
+                    {order.refund_id && order.refunded_at ? " • " : ""}
+                    {order.refunded_at ? formatDateSafe(order.refunded_at, "PPp") : ""}
+                  </p>
+                )}
+              </div>
+            ) : order.status === "pending" ? (
+              <div className="bg-muted border border-border rounded-xl p-6 mb-6 text-center space-y-2">
+                <Clock size={26} className="text-muted-foreground mx-auto" />
+                <p className="text-lg font-heading font-bold text-foreground">Payment Verification Pending</p>
+                <p className="text-sm text-muted-foreground">
+                  This order is awaiting payment confirmation. Shipment begins automatically once payment is verified.
+                </p>
+              </div>
             ) : (
               <div className="bg-card border rounded-xl p-6 mb-6 shadow-sm">
                 <h3 className="text-sm font-semibold text-foreground mb-4">Shipment Progress</h3>
@@ -746,9 +827,22 @@ const TrackOrder = () => {
                   </div>
                   <div>
                     <span className="text-muted-foreground text-xs block">Tracking ID / AWB</span>
-                    <span className="font-mono font-medium text-foreground">
-                      {delivery.tracking_id || "Processing Allocation"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-medium text-foreground">
+                        {delivery.tracking_id || "Awaiting courier allocation"}
+                      </span>
+                      {delivery.tracking_id && (
+                        <button
+                          type="button"
+                          onClick={() => copyTrackingId(delivery.tracking_id)}
+                          className="text-muted-foreground hover:text-foreground p-0.5"
+                          title="Copy tracking ID"
+                          aria-label="Copy tracking ID"
+                        >
+                          {copiedAwb ? <Check size={12} className="text-secondary" /> : <Copy size={12} />}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <span className="text-muted-foreground text-xs block">Live Stage</span>

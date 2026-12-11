@@ -195,8 +195,16 @@ const AdminDeliveries = () => {
   const save = async () => {
     if (!editing || saving) return;
 
-    if (editing.status === "cancelled" && ["shipped", "out_for_delivery", "delivered"].includes(form.status)) {
-      return toast.error("Cannot dispatch or deliver an order that is cancelled.");
+    if (["cancelled", "refunded"].includes(editing.status) && ["shipped", "out_for_delivery", "delivered"].includes(form.status)) {
+      return toast.error(`Cannot dispatch or deliver an order that is ${editing.status}.`);
+    }
+
+    if (editing.status === "pending" && ["packed", "shipped", "out_for_delivery", "delivered"].includes(form.status)) {
+      return toast.error("Cannot fulfill an order whose payment is still pending.");
+    }
+
+    if (["shipped", "out_for_delivery"].includes(form.status) && (!form.tracking_id.trim() || !form.carrier.trim())) {
+      return toast.error("Tracking number (AWB) and carrier name are required when marking an order shipped.");
     }
 
     setSaving(true);
@@ -216,22 +224,20 @@ const AdminDeliveries = () => {
         if (error) return toast.error(error.message);
       }
 
-      // Keep orders status synchronized
-      if (form.status === "delivered" && editing.status !== "delivered") {
-        await supabase.from("orders").update({ status: "delivered" }).eq("id", editing.id);
-      } else if (["shipped", "out_for_delivery"].includes(form.status) && editing.status === "confirmed") {
-        await supabase.from("orders").update({ status: "shipped" }).eq("id", editing.id);
-      }
-
       // Send transactional lifecycle email when shipped or delivered
       let emailStatusNote = "";
       if (form.status === "delivered" && editing.delivery?.status !== "delivered") {
-        const { data: mailRes } = await supabase.functions.invoke("send-order-notification", {
+        const { data: mailRes, error: mailErr } = await supabase.functions.invoke("send-order-notification", {
           body: { action: "lifecycle_email", order_id: editing.id, event_type: "customer_delivery_update" },
         });
-        emailStatusNote = mailRes?.result?.status === "sent" ? " & customer emailed" : "";
+        emailStatusNote =
+          mailRes?.result?.status === "sent"
+            ? " & customer emailed"
+            : mailErr || mailRes?.result?.status === "failed"
+            ? " (customer email failed — queued in Orders outbox for retry)"
+            : "";
       } else if (form.status === "shipped" && editing.delivery?.status !== "shipped") {
-        const { data: mailRes } = await supabase.functions.invoke("send-order-notification", {
+        const { data: mailRes, error: mailErr } = await supabase.functions.invoke("send-order-notification", {
           body: {
             action: "lifecycle_email",
             order_id: editing.id,
@@ -240,7 +246,12 @@ const AdminDeliveries = () => {
             carrier: payload.carrier,
           },
         });
-        emailStatusNote = mailRes?.result?.status === "sent" ? " & shipping email sent" : "";
+        emailStatusNote =
+          mailRes?.result?.status === "sent"
+            ? " & shipping email sent"
+            : mailErr || mailRes?.result?.status === "failed"
+            ? " (shipping email failed — queued in Orders outbox for retry)"
+            : "";
       }
 
       toast.success(`Delivery saved${emailStatusNote}`);
