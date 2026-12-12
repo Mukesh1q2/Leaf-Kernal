@@ -7,39 +7,25 @@ import {
 
 describe("Product Images & Fallback Engine", () => {
   describe("getLocalFallbackImage", () => {
-    it("returns specific bundled herbal superfood images based on slug keywords", () => {
-      const ashwagandha = getLocalFallbackImage("organic-ashwagandha-root-powder");
-      expect(ashwagandha).toContain("ashwagandha");
+    it("returns authentic UVEDIQ superfood images based on active product keywords", () => {
+      const ashwagandha = getLocalFallbackImage("uvediq-ashwagandha-powder-capsules");
+      expect(ashwagandha).toContain("uvediq-ashwagandha");
 
-      const moringa = getLocalFallbackImage("moringa-leaf-powder");
-      expect(moringa).toContain("moringa");
+      const moringa = getLocalFallbackImage("uvediq-moringa-powder-200g");
+      expect(moringa).toContain("uvediq-moringa");
 
-      const spirulina = getLocalFallbackImage("spirulina-powder-organic");
-      expect(spirulina).toContain("spirulina");
+      const wheatgrass = getLocalFallbackImage("uvediq-wheatgrass-powder-200g");
+      expect(wheatgrass).toContain("uvediq-wheatgrass");
 
-      const turmeric = getLocalFallbackImage("lakadong-turmeric-curcumin");
-      expect(turmeric).toContain("turmeric");
+      const makhana = getLocalFallbackImage("uvediq-jumbo-phool-makhana-200g");
+      expect(makhana).toContain("uvediq-jumbo-makhana");
 
-      const ghee = getLocalFallbackImage("pure-a2-desi-cow-ghee");
-      expect(ghee).toContain("ghee");
-
-      const brahmi = getLocalFallbackImage("brahmi-memory-focus");
-      expect(brahmi).toContain("brahmi");
-
-      const chia = getLocalFallbackImage("organic-chia-seeds");
-      expect(chia).toContain("chia");
-
-      const flax = getLocalFallbackImage("cold-pressed-flax-oil");
-      expect(flax).toContain("flax");
-
-      const tulsi = getLocalFallbackImage("holy-basil-tulsi-tea");
-      expect(tulsi).toContain("tulsi");
-
-      const bundle = getLocalFallbackImage("immunity-booster-bundle");
-      expect(bundle).toContain("bundle");
+      const combo = getLocalFallbackImage("powerhouse-trio-combo");
+      expect(combo).toBe(DEFAULT_FALLBACK_IMAGE);
     });
 
-    it("falls back gracefully to default superfoods image on unknown or empty slug", () => {
+    it("falls back gracefully to default superfoods image for retired or unknown slugs", () => {
+      expect(getLocalFallbackImage("spirulina-powder-organic")).toBe(DEFAULT_FALLBACK_IMAGE);
       expect(getLocalFallbackImage("mystery-item-xyz")).toBe(DEFAULT_FALLBACK_IMAGE);
       expect(getLocalFallbackImage("")).toBe(DEFAULT_FALLBACK_IMAGE);
       expect(getLocalFallbackImage(null)).toBe(DEFAULT_FALLBACK_IMAGE);
@@ -48,19 +34,23 @@ describe("Product Images & Fallback Engine", () => {
   });
 
   describe("buildProductAltText", () => {
-    it("builds descriptive branded alt text for main product", () => {
-      const alt = buildProductAltText("Organic Ashwagandha Root Powder");
-      expect(alt).toBe("UVEDIQ Organic Ashwagandha Root Powder - Pure Ayurvedic Plant Nutrition");
+    it("builds descriptive branded alt text for main product without duplicating brand prefix", () => {
+      expect(buildProductAltText("Organic Ashwagandha Root Powder")).toBe(
+        "UVEDIQ Organic Ashwagandha Root Powder - Pure Ayurvedic Plant Nutrition"
+      );
+      expect(buildProductAltText("UVEDIQ Ashwagandha Powder Capsules")).toBe(
+        "UVEDIQ Ashwagandha Powder Capsules - Pure Ayurvedic Plant Nutrition"
+      );
     });
 
     it("includes category when provided", () => {
-      const alt = buildProductAltText("Moringa Leaf Powder", { category: "Herbal Powders" });
-      expect(alt).toBe("UVEDIQ Moringa Leaf Powder - Premium Herbal Powders");
+      const alt = buildProductAltText("UVEDIQ Moringa Powder", { category: "Ayurvedic Powders" });
+      expect(alt).toBe("UVEDIQ Moringa Powder - Premium Ayurvedic Powders");
     });
 
     it("includes gallery view index when index > 0", () => {
-      const alt = buildProductAltText("Spirulina Tablets", { index: 2 });
-      expect(alt).toBe("UVEDIQ Spirulina Tablets - Product view 3");
+      const alt = buildProductAltText("UVEDIQ Wheatgrass Powder", { index: 2 });
+      expect(alt).toBe("UVEDIQ Wheatgrass Powder - Product view 3");
     });
 
     it("handles null or undefined name gracefully", () => {

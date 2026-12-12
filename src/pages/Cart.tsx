@@ -265,7 +265,8 @@ const Cart = () => {
     };
   }, [items]);
 
-  const shipping = appliedCoupon?.freeShipping ? 0 : subtotal >= freeShippingThreshold ? 0 : 79;
+  const standardShippingFee = settings.standard_shipping_fee ?? 79;
+  const shipping = appliedCoupon?.freeShipping ? 0 : subtotal >= freeShippingThreshold ? 0 : standardShippingFee;
   const discount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const maxRedeemable = computeMaxRedeemable(loyaltyBalance, subtotal, loyaltySettings);
   const loyaltyDiscount = pointsToRupees(redeemPoints, loyaltySettings.redeemRate);

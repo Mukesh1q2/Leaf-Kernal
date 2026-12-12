@@ -80,10 +80,10 @@ const LoyaltyPoints = () => {
             {/* How to earn */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {[
-                { label: "Purchase", points: "1pt/₹10", icon: "🛒" },
-                { label: "Review", points: "+50 pts", icon: "⭐" },
-                { label: "Referral", points: "+200 pts", icon: "👥" },
-                { label: "Birthday", points: "+100 pts", icon: "🎂" },
+                { label: "Purchase", points: `1pt/₹${settings.earnPerRupees}`, icon: "🛒" },
+                ...(settings.signupBonus > 0 ? [{ label: "Welcome Bonus", points: `+${settings.signupBonus} pts`, icon: "🎁" }] : []),
+                ...(settings.reviewBonus > 0 ? [{ label: "Product Review", points: `+${settings.reviewBonus} pts`, icon: "⭐" }] : []),
+                { label: "Gold Tier Bonus", points: `${settings.goldMult}x earn`, icon: "👑" },
               ].map(item => (
                 <Card key={item.label}>
                   <CardContent className="pt-4 pb-3 text-center">

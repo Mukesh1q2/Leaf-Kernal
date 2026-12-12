@@ -161,3 +161,20 @@ export function validateHealthConcernInput(name: string, slug: string): Validati
   }
   return validateSlug(slug);
 }
+
+export type ProductDeleteMode = "delete_unreferenced" | "move_to_draft" | "delete_referenced_draft";
+
+/**
+ * Resolves the safe product deletion action so already-Draft products are
+ * permanently deleted instead of trapping admins in a no-op deactivation loop.
+ */
+export function resolveProductDeleteMode(params: {
+  isActive: boolean;
+  orderCount: number;
+  bundleCount: number;
+}): ProductDeleteMode {
+  const hasReferences = params.orderCount > 0 || params.bundleCount > 0;
+  if (!hasReferences) return "delete_unreferenced";
+  if (params.isActive) return "move_to_draft";
+  return "delete_referenced_draft";
+}

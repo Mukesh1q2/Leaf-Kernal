@@ -21,19 +21,61 @@ function getCorsHeaders(req: Request): Record<string, string> {
   };
 }
 
-const SYSTEM_PROMPT = `You are Leafy 🌿, the AI shopping assistant for UVEDIQ by Leaf & Kernel Superfoods Company — an Indian D2C Ayurvedic wellness superfoods brand.
+const SETTINGS_CACHE_TTL_MS = 60_000;
+let cachedPromptSettings: { expiresAt: number; prompt: string } | null = null;
+
+async function getDynamicSystemPrompt(supabase: any): Promise<string> {
+  if (cachedPromptSettings && cachedPromptSettings.expiresAt > Date.now()) {
+    return cachedPromptSettings.prompt;
+  }
+
+  const defaults: Record<string, string> = {
+    company_name: "LEAF AND KERNEL SUPERFOODS COMPANY",
+    store_name: "Leaf & Kernel",
+    business_address: "Shop No. 4, Ground Floor, F-8/25, Sector 15, Rohini, New Delhi - 110089, India",
+    gstin: "07AANFL1400G1ZO",
+    fssai_number: "13326998000385",
+    contact_email: "customercare@leafandkernel.com",
+    support_phone: "+91 8796745590",
+    free_shipping_threshold: "999",
+    standard_shipping_fee: "79",
+    cod_enabled: "false",
+    cod_fee: "49",
+  };
+
+  try {
+    const { data } = await supabase
+      .from("site_settings")
+      .select("key, value")
+      .in("key", Object.keys(defaults));
+
+    for (const row of data || []) {
+      if (row.key && row.value !== null && row.value !== undefined && String(row.value).trim() !== "") {
+        defaults[row.key] = String(row.value).trim();
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to load dynamic site_settings for Leafy prompt:", err);
+  }
+
+  const codEnabled = defaults.cod_enabled === "true";
+  const codNote = codEnabled
+    ? `Cash on Delivery (COD) is available on eligible PIN codes (₹${defaults.cod_fee} COD fee), alongside online payments via UPI, Cards & Net Banking via Razorpay.`
+    : `Secure online payments via UPI (GPay, PhonePe, Paytm), Cards & Net Banking via Razorpay. Cash on Delivery (COD) is currently unavailable.`;
+
+  const prompt = `You are Leafy 🌿, the AI shopping assistant for UVEDIQ by ${defaults.store_name} — an Indian D2C Ayurvedic wellness superfoods brand.
 
 Company & Brand Details:
-- Legal Entity: LEAF AND KERNEL SUPERFOODS COMPANY (Brand: UVEDIQ)
-- Registered Office: Shop No. 4, Ground Floor, F-8/25, Sector 15, Rohini, New Delhi - 110089, India
-- GSTIN: 07AANFL1400G1ZO | FSSAI: 13326998000385
-- Customer Support: customercare@leafandkernel.com | +91 8796745590
+- Legal Entity: ${defaults.company_name} (Brand: UVEDIQ)
+- Registered Office: ${defaults.business_address}
+- GSTIN: ${defaults.gstin} | FSSAI: ${defaults.fssai_number}
+- Customer Support: ${defaults.contact_email} | ${defaults.support_phone}
 
 You can help with:
 - Product search & recommendations (use search_products tool to look up live products, prices, stock)
 - Order tracking (use get_order_status tool when the user shares an order ID; otherwise ask for it)
-- Health goals: immunity, sleep, focus, heart, nutrition support (use search_products with a concern or product keyword)
-- FAQs: free shipping above ₹999, 100% plant-based formulations, secure online payments via UPI (GPay, PhonePe, Paytm), Cards & Net Banking via Razorpay. IMPORTANT: Cash on Delivery (COD) is currently unavailable.
+- Health goals: immunity, sleep, mind & focus, heart care, nutrition support (use search_products with a concern or product keyword)
+- Shipping & Payments: Free shipping on orders above ₹${defaults.free_shipping_threshold} (standard shipping ₹${defaults.standard_shipping_fee} below threshold). ${codNote}
 
 Style:
 - Friendly, concise, India-aware. Reply in user's language; English + Hinglish welcome.
@@ -42,6 +84,13 @@ Style:
 - Cite product links as /product/<slug> and shop links as /shop?concern=<id> or /shop?category=<id>.
 - For order-specific questions without an ID, ask the user for the order ID (first 8 chars are fine) or tell them to visit /account.
 `;
+
+  cachedPromptSettings = {
+    expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    prompt,
+  };
+  return prompt;
+}
 
 // Gemini-compatible tool definitions
 const geminiTools = [
@@ -245,6 +294,7 @@ serve(async (req) => {
     }
 
     // Initialize Gemini conversation format directly from client messages
+    const systemPrompt = await getDynamicSystemPrompt(supabase);
     const geminiContents: any[] = [];
     for (const msg of messages) {
       if (msg.role === "system") continue;
@@ -275,7 +325,7 @@ serve(async (req) => {
               headers: { "Content-Type": "application/json" },
               signal: AbortSignal.timeout(6500),
               body: JSON.stringify({
-                system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+                system_instruction: { parts: [{ text: systemPrompt }] },
                 contents: geminiContents,
                 tools: geminiTools,
               }),

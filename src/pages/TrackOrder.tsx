@@ -30,6 +30,7 @@ import {
   mapBigshipStatus,
   BigshipTrackingResult,
 } from "@/services/bigshipTracking";
+import ProductImage from "@/components/ProductImage";
 
 const STEPS = [
   { key: "placed", label: "Order Placed", icon: Clock },
@@ -418,7 +419,7 @@ const TrackOrder = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. 66666666-6666-6666-6666-666666666601"
+                    placeholder="Enter Order ID from your confirmation email"
                     value={guestOrderId}
                     onChange={(e) => {
                       setGuestOrderId(e.target.value);
@@ -476,7 +477,7 @@ const TrackOrder = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. SF4384997017BIH, 152724550046092"
+                    placeholder="Enter your AWB / courier tracking number"
                     value={awbInput}
                     onChange={(e) => {
                       setAwbInput(e.target.value);
@@ -933,9 +934,9 @@ const TrackOrder = () => {
                   {order.order_items.map((item: any) => (
                     <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <img
-                          src={item.product_image || "/placeholder.svg"}
-                          alt={item.product_name || "Product"}
+                        <ProductImage
+                          src={item.product_image}
+                          name={item.product_name || "Product"}
                           className="w-12 h-12 object-cover rounded-md border border-border"
                         />
                         <div>

@@ -11,15 +11,17 @@ import WhatsAppButton from "@/components/WhatsAppButton";
 import { TrendingProducts, RecommendedForYou } from "@/components/RecommendationWidgets";
 import { SEOHead } from "@/components/SEOHead";
 import { generateOrganizationSchema } from "@/lib/seo";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 const Index = () => {
+  const { settings } = useStoreSettings();
   return (
     <div className="min-h-screen bg-background">
       <SEOHead
         title="Plant-Powered Superfoods & Ayurvedic Wellness"
-        description="Shop pure, plant-powered Ayurvedic superfoods, Ashwagandha capsules, Moringa, Wheatgrass & Jumbo Makhana. Free shipping on orders above ₹999."
-        url="https://leafandkernel.com/"
-        jsonLd={generateOrganizationSchema()}
+        description={settings.seo_default_description}
+        url="https://www.leafandkernel.com/"
+        jsonLd={generateOrganizationSchema(settings)}
       />
       <Header />
       <main>

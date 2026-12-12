@@ -150,10 +150,10 @@ const Blog = () => {
                   >
                     <div className="aspect-video bg-cream-dark overflow-hidden">
                       <img
-                        src={post.image_url || "/placeholder.svg"}
+                        src={post.image_url || "/logo.png"}
                         alt={post.title}
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = "/placeholder.svg";
+                          (e.currentTarget as HTMLImageElement).src = "/logo.png";
                         }}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                       />

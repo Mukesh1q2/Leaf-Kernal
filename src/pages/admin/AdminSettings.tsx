@@ -54,6 +54,20 @@ const AdminSettings = () => {
         return;
       }
     }
+    if (settings.standard_shipping_fee) {
+      const shippingFee = Number(settings.standard_shipping_fee);
+      if (isNaN(shippingFee) || shippingFee < 0) {
+        toast({ title: "Invalid standard shipping fee", description: "Must be a non-negative number.", variant: "destructive" });
+        return;
+      }
+    }
+    if (settings.gst_rate_pct) {
+      const gst = Number(settings.gst_rate_pct);
+      if (isNaN(gst) || gst < 0 || gst > 100) {
+        toast({ title: "Invalid GST rate", description: "GST percentage must be between 0 and 100.", variant: "destructive" });
+        return;
+      }
+    }
     if (settings.cod_fee) {
       const fee = Number(settings.cod_fee);
       if (isNaN(fee) || fee < 0) {
@@ -186,7 +200,11 @@ const AdminSettings = () => {
           <Card>
             <CardHeader><CardTitle className="text-sm">Shipping &amp; Payment</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <div><Label>Free Shipping Threshold (₹)</Label><Input type="number" value={settings.free_shipping_threshold || ""} onChange={(e) => update("free_shipping_threshold", e.target.value)} /></div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><Label>Free Shipping Threshold (₹)</Label><Input type="number" value={settings.free_shipping_threshold || ""} onChange={(e) => update("free_shipping_threshold", e.target.value)} placeholder="999" /></div>
+                <div><Label>Standard Shipping Fee (₹)</Label><Input type="number" value={settings.standard_shipping_fee || ""} onChange={(e) => update("standard_shipping_fee", e.target.value)} placeholder="79" /></div>
+                <div><Label>Default GST Rate (%)</Label><Input type="number" value={settings.gst_rate_pct || ""} onChange={(e) => update("gst_rate_pct", e.target.value)} placeholder="18" /></div>
+              </div>
               <div className="p-3 rounded-lg border bg-muted/40 flex items-center justify-between">
                 <div>
                   <p className="text-sm font-medium">Storefront Announcement Bar</p>

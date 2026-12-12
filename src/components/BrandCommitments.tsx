@@ -2,32 +2,32 @@ import { motion } from "framer-motion";
 import { Sparkles, ShieldCheck, HeartHandshake } from "lucide-react";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 
-const commitments = [
-  {
-    icon: Sparkles,
-    badge: "Botanical Sourcing",
-    title: "Pure & Unadulterated",
-    desc: "Single-origin superfood powders and handpicked jumbo lotus seeds. No fillers, no chemical binders, and no hidden preservatives.",
-    highlight: "100% Plant Ingredients",
-  },
-  {
-    icon: ShieldCheck,
-    badge: "Quality Standards",
-    title: "Rigorous FSSAI Compliance",
-    desc: "Crafted in GMP-aligned certified facilities under strict food safety and hygiene protocols, with complete transparency in every batch.",
-    highlight: "Lab-Tested Standards",
-  },
-  {
-    icon: HeartHandshake,
-    badge: "Ayurvedic Heritage",
-    title: "Made for Daily Wellness",
-    desc: "Rooted in classical Ayurvedic botanical principles and packaged in convenient formats designed for effortless modern daily nutrition.",
-    highlight: "Clean Daily Nutrition",
-  },
-];
-
 export const BrandCommitments = () => {
   const { settings } = useStoreSettings();
+
+  const commitments = [
+    {
+      icon: Sparkles,
+      badge: "Botanical Sourcing",
+      title: "Pure & Unadulterated",
+      desc: "Single-origin superfood powders and handpicked jumbo lotus seeds. No fillers, no chemical binders, and no hidden preservatives.",
+      highlight: `${settings.stat_plant_based || "100%"} Plant Ingredients`,
+    },
+    {
+      icon: ShieldCheck,
+      badge: "Quality Standards",
+      title: "FSSAI Licensed Compliance",
+      desc: `Every ${settings.store_name || "UVEDIQ"} batch follows strict FSSAI food safety standards (Lic. #${settings.fssai_number}) with transparent ingredient labeling.`,
+      highlight: settings.stat_quality || "Quality Assured",
+    },
+    {
+      icon: HeartHandshake,
+      badge: "Ayurvedic Heritage",
+      title: "Made for Daily Wellness",
+      desc: "Rooted in classical Ayurvedic botanical principles and packaged in convenient formats designed for effortless modern daily nutrition.",
+      highlight: settings.stat_heritage || "Clean Daily Nutrition",
+    },
+  ];
 
   return (
     <section className="py-16 md:py-24 bg-muted">

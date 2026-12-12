@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { Star, ShoppingBag } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useCart } from "@/contexts/CartContext";
+import ProductImage from "@/components/ProductImage";
 
 const BestSellers = () => {
   const [products, setProducts] = useState<any[]>([]);
@@ -40,9 +41,10 @@ const BestSellers = () => {
             >
               <Link to={`/product/${product.slug}`}>
                 <div className="relative aspect-square bg-cream-dark overflow-hidden">
-                  <img
-                    src={product.image_url || "/placeholder.svg"}
-                    alt={product.name}
+                  <ProductImage
+                    src={product.image_url}
+                    slug={product.slug}
+                    name={product.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   {product.badge && (

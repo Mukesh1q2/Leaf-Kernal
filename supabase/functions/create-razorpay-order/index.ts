@@ -304,14 +304,19 @@ serve(async (req) => {
       });
     }
 
-    // 4. Loyalty redemption & store shipping threshold
+    // 4. Loyalty redemption & store shipping settings
     const { data: settingsRows } = await supabase
       .from("site_settings")
       .select("key, value")
-      .in("key", ["loyalty_redeem_rate", "loyalty_max_redeem_pct", "free_shipping_threshold"]);
+      .in("key", ["loyalty_redeem_rate", "loyalty_max_redeem_pct", "free_shipping_threshold", "standard_shipping_fee"]);
 
     const settingsMap = new Map((settingsRows || []).map((r: any) => [r.key, r.value]));
     const freeShippingThreshold = Math.max(1, Number(settingsMap.get("free_shipping_threshold")) || 999);
+    const rawShippingFee = settingsMap.get("standard_shipping_fee");
+    const standardShippingFee =
+      rawShippingFee !== undefined && rawShippingFee !== null && rawShippingFee !== "" && !Number.isNaN(Number(rawShippingFee))
+        ? Math.max(0, Number(rawShippingFee))
+        : 79;
 
     let loyaltyDiscount = 0;
     let loyaltyPointsApplied = 0;
@@ -362,7 +367,7 @@ serve(async (req) => {
       freeShippingCoupon = Boolean(valResult.free_shipping);
     }
 
-    let shipping = subtotal >= freeShippingThreshold ? 0 : 79;
+    let shipping = subtotal >= freeShippingThreshold ? 0 : standardShippingFee;
     if (freeShippingCoupon) {
       shipping = 0;
     }

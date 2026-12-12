@@ -10,6 +10,7 @@ import Footer from "@/components/Footer";
 import { useMySubscriptions, updateSubscriptionStatus, skipNextCharge } from "@/lib/subscriptions";
 import { reorderFromOrder } from "@/lib/reorder";
 import { trackActivity } from "@/lib/activity";
+import ProductImage from "@/components/ProductImage";
 
 const emptyAddress = { full_name: "", phone: "", address_line1: "", address_line2: "", city: "", state: "", pincode: "", label: "Home", is_default: false };
 
@@ -375,7 +376,7 @@ const Account = () => {
                     {subs.map((s) => (
                       <div key={s.id} className="bg-background border border-border rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-3">
-                          <img src={s.product?.image_url || "/placeholder.svg"} alt="" className="w-14 h-14 rounded-lg object-cover bg-muted" />
+                          <ProductImage src={s.product?.image_url} slug={s.product?.slug} name={s.product?.name} className="w-14 h-14 rounded-lg object-cover bg-muted" />
                           <div>
                             <Link to={`/product/${s.product?.slug}`} className="font-medium text-foreground hover:text-secondary text-sm">{s.product?.name}</Link>
                             <p className="text-xs text-muted-foreground">{s.quantity} × every {s.cadence_days} days · {s.discount_pct}% off</p>
@@ -419,7 +420,7 @@ const Account = () => {
                       <div key={p.id} className="bg-background border border-border rounded-xl overflow-hidden">
                         <Link to={`/product/${p.slug}`}>
                           <div className="aspect-square bg-cream-dark overflow-hidden">
-                            <img src={p.image_url || "/placeholder.svg"} alt={p.name} className="w-full h-full object-cover hover:scale-105 transition-transform duration-500" />
+                            <ProductImage src={p.image_url} slug={p.slug} name={p.name} className="w-full h-full object-cover hover:scale-105 transition-transform duration-500" />
                           </div>
                         </Link>
                         <div className="p-3">

@@ -15,6 +15,8 @@ export interface StoreSettings {
   youtube_url: string;
   twitter_url: string;
   free_shipping_threshold: number;
+  standard_shipping_fee: number;
+  gst_rate_pct: number;
   cod_enabled: boolean;
   cod_fee: number;
   maintenance_mode: boolean;
@@ -42,9 +44,11 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   gstin: "07AANFL1400G1ZO",
   instagram_url: "https://instagram.com/leafandkernel",
   facebook_url: "https://facebook.com/leafandkernel",
-  youtube_url: "https://youtube.com/@leafandkernel",
-  twitter_url: "https://twitter.com/leafandkernel",
+  youtube_url: "",
+  twitter_url: "",
   free_shipping_threshold: 999,
+  standard_shipping_fee: 79,
+  gst_rate_pct: 18,
   cod_enabled: true,
   cod_fee: 49,
   maintenance_mode: false,
@@ -75,7 +79,9 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
     facebook_url: map.facebook_url || DEFAULT_STORE_SETTINGS.facebook_url,
     youtube_url: map.youtube_url || DEFAULT_STORE_SETTINGS.youtube_url,
     twitter_url: map.twitter_url || map.x_url || DEFAULT_STORE_SETTINGS.twitter_url,
-    free_shipping_threshold: map.free_shipping_threshold ? Number(map.free_shipping_threshold) : DEFAULT_STORE_SETTINGS.free_shipping_threshold,
+    free_shipping_threshold: map.free_shipping_threshold !== undefined && map.free_shipping_threshold !== "" ? Number(map.free_shipping_threshold) : DEFAULT_STORE_SETTINGS.free_shipping_threshold,
+    standard_shipping_fee: map.standard_shipping_fee !== undefined && map.standard_shipping_fee !== "" ? Math.max(0, Number(map.standard_shipping_fee)) : DEFAULT_STORE_SETTINGS.standard_shipping_fee,
+    gst_rate_pct: map.gst_rate_pct !== undefined && map.gst_rate_pct !== "" ? Math.max(0, Number(map.gst_rate_pct)) : DEFAULT_STORE_SETTINGS.gst_rate_pct,
     cod_enabled: map.cod_enabled !== undefined ? map.cod_enabled === "true" : DEFAULT_STORE_SETTINGS.cod_enabled,
     cod_fee: map.cod_fee ? Number(map.cod_fee) : DEFAULT_STORE_SETTINGS.cod_fee,
     maintenance_mode: map.maintenance_mode === "true",

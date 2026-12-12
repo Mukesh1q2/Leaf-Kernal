@@ -1,24 +1,33 @@
-const SITE_URL = "https://leafandkernel.com";
+import type { StoreSettings } from "@/hooks/useStoreSettings";
+
+const SITE_URL = "https://www.leafandkernel.com";
 const BRAND_NAME = "Leaf & Kernel";
 
-export const generateOrganizationSchema = () => ({
-  "@context": "https://schema.org",
-  "@type": "Organization",
-  "name": BRAND_NAME,
-  "url": SITE_URL,
-  "logo": `${SITE_URL}/logo.png`,
-  "sameAs": [
-    "https://instagram.com/leafandkernel",
-    "https://facebook.com/leafandkernel",
-  ],
-  "contactPoint": {
-    "@type": "ContactPoint",
-    "telephone": "+91-8796745590",
-    "contactType": "customer service",
-    "areaServed": "IN",
-    "availableLanguage": ["English", "Hindi"],
-  },
-});
+export const generateOrganizationSchema = (settings?: Partial<StoreSettings>) => {
+  const sameAs = [
+    settings?.instagram_url ?? "https://instagram.com/leafandkernel",
+    settings?.facebook_url ?? "https://facebook.com/leafandkernel",
+    settings?.youtube_url || "",
+    settings?.twitter_url || "",
+  ].filter((url) => Boolean(url && url.trim()));
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "name": settings?.store_name || BRAND_NAME,
+    "url": SITE_URL,
+    "logo": `${SITE_URL}/logo.png`,
+    ...(sameAs.length > 0 ? { "sameAs": sameAs } : {}),
+    "contactPoint": {
+      "@type": "ContactPoint",
+      "telephone": (settings?.support_phone || "+91-8796745590").replace(/\s+/g, "-"),
+      "email": settings?.contact_email || "customercare@leafandkernel.com",
+      "contactType": "customer service",
+      "areaServed": "IN",
+      "availableLanguage": ["English", "Hindi"],
+    },
+  };
+};
 
 export const generateProductSchema = (product: any) => {
   if (!product) return null;
@@ -32,7 +41,7 @@ export const generateProductSchema = (product: any) => {
     "@context": "https://schema.org",
     "@type": "Product",
     "name": product.name,
-    "image": images.length > 0 ? images : [`${SITE_URL}/placeholder.svg`],
+    "image": images.length > 0 ? images : [`${SITE_URL}/logo.png`],
     "description": product.short_description || product.description || product.name,
     "sku": product.id,
     "mpn": product.slug,

@@ -55,7 +55,7 @@ const Footer = () => {
     { Icon: Facebook, url: settings.facebook_url, label: "Facebook" },
     { Icon: Twitter, url: settings.twitter_url, label: "Twitter" },
     { Icon: Youtube, url: settings.youtube_url, label: "YouTube" },
-  ];
+  ].filter((s) => Boolean(s.url && s.url.trim()));
 
   const shopLinks = [
     ...(categories.length > 0 ? categories : [{ label: "All Superfoods", to: "/shop" }]),

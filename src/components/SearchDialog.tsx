@@ -11,6 +11,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { ShoppingBag, FileText } from "lucide-react";
+import ProductImage from "@/components/ProductImage";
 
 interface SearchProduct {
   id: string;
@@ -99,9 +100,10 @@ const SearchDialog = ({ open, onOpenChange }: SearchDialogProps) => {
               >
                 <div className="flex items-center gap-3 w-full">
                   <div className="w-8 h-8 rounded bg-muted overflow-hidden shrink-0">
-                    <img
-                      src={p.image_url || "/placeholder.svg"}
-                      alt={p.name}
+                    <ProductImage
+                      src={p.image_url}
+                      slug={p.slug}
+                      name={p.name}
                       className="w-full h-full object-cover"
                     />
                   </div>

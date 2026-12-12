@@ -25,19 +25,20 @@ interface InvoiceProps {
   onClose?: () => void;
 }
 
-const DEFAULT_GST_RATE = 0.18; // 18% GST
+const DEFAULT_GST_RATE = 0.18; // Fallback 18% GST if gst_rate_pct is unset
 
 const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [companyName, setCompanyName] = useState("LEAF AND KERNEL SUPERFOODS COMPANY");
   const [companyAddress, setCompanyAddress] = useState("Shop No. 4, Ground Floor, F-8/25, Sector 15, Rohini, New Delhi - 110089");
   const [companyGstin, setCompanyGstin] = useState("07AANFL1400G1ZO");
+  const [gstRate, setGstRate] = useState(DEFAULT_GST_RATE);
 
   useEffect(() => {
     supabase
       .from("site_settings")
       .select("key, value")
-      .in("key", ["company_name", "company_address", "company_gstin", "business_address", "gstin", "store_name"])
+      .in("key", ["company_name", "company_address", "company_gstin", "business_address", "gstin", "store_name", "gst_rate_pct"])
       .then(({ data }) => {
         if (data) {
           const map = new Map(data.map((r: any) => [r.key, r.value]));
@@ -49,13 +50,22 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
 
           if (map.get("company_gstin")) setCompanyGstin(String(map.get("company_gstin")));
           else if (map.get("gstin")) setCompanyGstin(String(map.get("gstin")));
+
+          const pctRaw = map.get("gst_rate_pct");
+          if (pctRaw !== undefined && pctRaw !== null && pctRaw !== "") {
+            const pct = Number(pctRaw);
+            if (!Number.isNaN(pct) && pct >= 0 && pct <= 100) {
+              setGstRate(pct / 100);
+            }
+          }
         }
       });
   }, []);
 
-  const taxableAmount = order.subtotal / (1 + DEFAULT_GST_RATE);
+  const taxableAmount = order.subtotal / (1 + gstRate);
   const cgst = (order.subtotal - taxableAmount) / 2;
   const sgst = cgst;
+  const halfGstPctLabel = Number(((gstRate * 100) / 2).toFixed(2));
   const invoiceNumber = `LK-${order.id.slice(0, 8).toUpperCase()}`;
   const invoiceDate = new Date(order.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
@@ -176,8 +186,8 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
           <div className="w-64 space-y-1 text-sm">
             <div className="flex justify-between"><span className="text-gray-500">Subtotal</span><span>₹{Number(order.subtotal).toFixed(2)}</span></div>
             <div className="flex justify-between"><span className="text-gray-500">Taxable Amount</span><span>₹{taxableAmount.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-gray-500">CGST (9%)</span><span>₹{cgst.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-gray-500">SGST (9%)</span><span>₹{sgst.toFixed(2)}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500">CGST ({halfGstPctLabel}%)</span><span>₹{cgst.toFixed(2)}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500">SGST ({halfGstPctLabel}%)</span><span>₹{sgst.toFixed(2)}</span></div>
             {Number(order.shipping) > 0 && (
               <div className="flex justify-between"><span className="text-gray-500">Shipping</span><span>₹{Number(order.shipping).toFixed(2)}</span></div>
             )}
