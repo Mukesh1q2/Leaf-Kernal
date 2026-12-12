@@ -14,7 +14,7 @@ import {
   syncBigshipToDelivery,
   BigshipTrackingResult,
 } from "@/services/bigshipTracking";
-import { RefreshCw, ExternalLink, Truck, Check, AlertCircle, Search, Loader2 } from "lucide-react";
+import { RefreshCw, ExternalLink, Truck, Check, AlertCircle, Search, Loader2, Send, FileText } from "lucide-react";
 import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 
 const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delayed", "delivered", "returned"];
@@ -29,6 +29,8 @@ const AdminDeliveries = () => {
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState<any>({ tracking_id: "", carrier: "", status: "placed", estimated_delivery: "" });
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
+  const [bookingOrderId, setBookingOrderId] = useState<string | null>(null);
+  const [downloadingDoc, setDownloadingDoc] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [fetchingAwb, setFetchingAwb] = useState(false);
   const [previewBigship, setPreviewBigship] = useState<BigshipTrackingResult | null>(null);
@@ -61,7 +63,7 @@ const AdminDeliveries = () => {
       let d: any[] = [];
       if (orderIds.length > 0) {
         const { data: delData, error: dErr } = await (supabase.from("deliveries" as any) as any)
-          .select("id, order_id, tracking_id, carrier, status, estimated_delivery, updated_at")
+          .select("id, order_id, tracking_id, carrier, status, estimated_delivery, updated_at, bigship_order_id, bigship_courier_id, bigship_rate, bigship_sync_status, bigship_error, bigship_booked_at")
           .in("order_id", orderIds);
         if (dErr) {
           toast.error(`Could not load delivery records: ${dErr.message}`);
@@ -161,6 +163,48 @@ const AdminDeliveries = () => {
       toast.error(err?.message || "Sync failed.");
     } finally {
       setSyncingOrderId(null);
+    }
+  };
+
+  const bookBigshipOrder = async (orderId: string, forceRetry = false) => {
+    setBookingOrderId(orderId);
+    try {
+      const { data, error } = await supabase.functions.invoke("bigship-dispatch", {
+        body: { action: "create_and_book", order_id: orderId, force_retry: forceRetry },
+      });
+      if (error || !data?.success) {
+        toast.error(data?.error || error?.message || "Bigship booking failed.");
+        await load(true);
+        return;
+      }
+      toast.success(
+        `Booked on Bigship (#${data.customGlobalOrderId}) via ${data.carrier}${
+          data.awb ? ` · AWB: ${data.awb}` : ""
+        }${data.rate ? ` (₹${Number(data.rate).toFixed(2)})` : ""}`
+      );
+      await load(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Bigship booking request failed.");
+    } finally {
+      setBookingOrderId(null);
+    }
+  };
+
+  const openBigshipDoc = async (orderId: string, docType: "label" | "manifest" | "invoice") => {
+    setDownloadingDoc(`${orderId}:${docType}`);
+    try {
+      const { data, error } = await supabase.functions.invoke("bigship-dispatch", {
+        body: { action: "download_document", order_id: orderId, document_type: docType },
+      });
+      if (error || !data?.success || !data?.url) {
+        toast.error(data?.error || error?.message || `Could not download Bigship ${docType}.`);
+        return;
+      }
+      window.open(data.url, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to fetch ${docType}`);
+    } finally {
+      setDownloadingDoc(null);
     }
   };
 
@@ -347,6 +391,10 @@ const AdminDeliveries = () => {
                 filteredOrders.map((o) => {
                   const hasAwb = Boolean(o.delivery?.tracking_id);
                   const isSyncing = syncingOrderId === o.id;
+                  const isBooking = bookingOrderId === o.id;
+                  const canBookBigship =
+                    !["pending", "cancelled", "refunded"].includes(o.status) &&
+                    o.delivery?.bigship_sync_status !== "booked";
 
                   return (
                     <TableRow key={o.id}>
@@ -354,18 +402,30 @@ const AdminDeliveries = () => {
                       <TableCell className="text-xs whitespace-nowrap">{format(new Date(o.created_at), "MMM dd")}</TableCell>
                       <TableCell className="text-xs">
                         {hasAwb ? (
-                          <div className="flex items-center gap-1.5 font-mono">
-                            <span>{o.delivery.tracking_id}</span>
-                            <a
-                              href="https://app.bigship.direct/shipment-tracking"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-muted-foreground hover:text-secondary"
-                              title="View on Bigship Portal"
-                            >
-                              <ExternalLink size={12} />
-                            </a>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5 font-mono">
+                              <span>{o.delivery.tracking_id}</span>
+                              <a
+                                href="https://app.bigship.direct/shipment-tracking"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-muted-foreground hover:text-secondary"
+                                title="View on Bigship Portal"
+                              >
+                                <ExternalLink size={12} />
+                              </a>
+                            </div>
+                            {o.delivery?.bigship_order_id && (
+                              <div className="text-[10px] text-muted-foreground">
+                                Bigship #{o.delivery.bigship_order_id}
+                                {o.delivery.bigship_rate ? ` · ₹${Number(o.delivery.bigship_rate).toFixed(0)}` : ""}
+                              </div>
+                            )}
                           </div>
+                        ) : o.delivery?.bigship_sync_status === "failed" ? (
+                          <span className="text-[11px] text-destructive" title={o.delivery.bigship_error || "Bigship push failed"}>
+                            Bigship Failed
+                          </span>
                         ) : (
                           <span className="text-muted-foreground italic">—</span>
                         )}
@@ -395,6 +455,32 @@ const AdminDeliveries = () => {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {canBookBigship && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => bookBigshipOrder(o.id, o.delivery?.bigship_sync_status === "failed")}
+                              disabled={isBooking}
+                              className="h-8 px-2 text-xs gap-1"
+                              title="Create Bigship order and book cheapest Ekart courier"
+                            >
+                              {isBooking ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                              {isBooking ? "Booking…" : o.delivery?.bigship_sync_status === "failed" ? "Retry Bigship" : "Book Ekart"}
+                            </Button>
+                          )}
+                          {o.delivery?.bigship_order_id && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openBigshipDoc(o.id, "label")}
+                              disabled={downloadingDoc === `${o.id}:label`}
+                              className="h-8 px-2 text-xs gap-1"
+                              title="Download Bigship Shipping Label"
+                            >
+                              <FileText size={12} />
+                              Label
+                            </Button>
+                          )}
                           {hasAwb && (
                             <Button
                               size="sm"
@@ -439,6 +525,48 @@ const AdminDeliveries = () => {
             <div className="p-3 rounded bg-destructive/10 text-destructive text-xs font-medium border border-destructive/20 flex items-center gap-2">
               <AlertCircle size={15} />
               <span>Notice: This order is Cancelled. Fulfillment status cannot be set to Shipped or Delivered.</span>
+            </div>
+          )}
+
+          {editing?.delivery?.bigship_error && (
+            <div className="p-3 rounded bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs border border-amber-500/20 space-y-1">
+              <p className="font-semibold">Last Bigship Automation Error:</p>
+              <p className="font-mono text-[11px]">{editing.delivery.bigship_error}</p>
+            </div>
+          )}
+
+          {editing?.delivery?.bigship_order_id && (
+            <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs flex items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold">Bigship Order #{editing.delivery.bigship_order_id}</p>
+                {editing.delivery.bigship_rate && (
+                  <p className="text-muted-foreground text-[11px]">
+                    Booked freight: ₹{Number(editing.delivery.bigship_rate).toFixed(2)}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => openBigshipDoc(editing.id, "label")}
+                  disabled={downloadingDoc === `${editing.id}:label`}
+                >
+                  Label PDF
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => openBigshipDoc(editing.id, "manifest")}
+                  disabled={downloadingDoc === `${editing.id}:manifest`}
+                >
+                  Manifest PDF
+                </Button>
+              </div>
             </div>
           )}
 

@@ -6,6 +6,7 @@ import {
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
 import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
+import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") {
@@ -220,11 +221,38 @@ serve(async (req) => {
         console.error("[WEBHOOK] Email dispatch failed:", emailErr);
       }
 
+      // Idempotently auto-push confirmed order to Bigship (skips if already booked)
+      let bigshipBooking = null;
+      try {
+        const credStatus = getBigshipCredentialStatus();
+        const { data: autoSetting } = await supabase
+          .from("site_settings")
+          .select("value")
+          .eq("key", "bigship_auto_dispatch")
+          .maybeSingle();
+
+        if (autoSetting?.value !== "false" && credStatus.readyForAutoBooking) {
+          bigshipBooking = await bookOrderOnBigship({ supabase, orderId: existingOrder.id });
+          if (!bigshipBooking.success) {
+            await notifyAdminStaffInApp({
+              supabase,
+              orderId: existingOrder.id,
+              type: "bigship_failure",
+              title: `🚚 Bigship Auto-Book Failed (#${existingOrder.id.slice(0, 8).toUpperCase()})`,
+              message: bigshipBooking.error || "Retry Bigship booking from Admin → Deliveries.",
+            });
+          }
+        }
+      } catch (shipErr) {
+        console.warn("[WEBHOOK] Bigship auto-booking exception:", shipErr);
+      }
+
       return new Response(JSON.stringify({
         received: true,
         processed: true,
         order_id: existingOrder.id,
         email_results: emailResults,
+        bigship_booking: bigshipBooking,
       }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -269,7 +297,7 @@ serve(async (req) => {
       });
     }
 
-    if (event === "refund.processed") {
+    if (event === "refund.processed" || event === "payment.refunded") {
       const refundEntity = payload.payload?.refund?.entity;
       const paymentEntity = payload.payload?.payment?.entity;
       const dbOrderId = paymentEntity?.notes?.order_id;

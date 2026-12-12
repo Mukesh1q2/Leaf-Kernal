@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Save, SlidersHorizontal, Loader2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCmsAuth } from "@/components/admin/AdminLayout";
 import { Link } from "react-router-dom";
 import { clearStoreSettingsCache } from "@/hooks/useStoreSettings";
@@ -20,6 +21,7 @@ const AdminSettings = () => {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [detectingWarehouse, setDetectingWarehouse] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -221,6 +223,101 @@ const AdminSettings = () => {
                 </label>
               </div>
               <div><Label>COD Extra Fee (₹)</Label><Input type="number" value={settings.cod_fee || ""} onChange={(e) => update("cod_fee", e.target.value)} /></div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle className="text-sm">Bigship Automation &amp; Ekart Courier Routing</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/30">
+                <div>
+                  <p className="text-sm font-medium">Auto-Push Paid Orders to Bigship</p>
+                  <p className="text-xs text-muted-foreground">
+                    Automatically creates the order on Bigship, picks cheapest Ekart rate, and stores the AWB right after Razorpay payment confirmation.
+                  </p>
+                </div>
+                <Switch
+                  checked={settings.bigship_auto_dispatch !== "false"}
+                  onCheckedChange={(v) => update("bigship_auto_dispatch", v ? "true" : "false")}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <Label>Courier Selection Strategy</Label>
+                  <Select
+                    value={settings.bigship_courier_mode || "ekart_cheapest"}
+                    onValueChange={(v) => update("bigship_courier_mode", v)}
+                  >
+                    <SelectTrigger className="mt-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ekart_cheapest">Cheapest Ekart (Fallback to Cheapest)</SelectItem>
+                      <SelectItem value="ekart_only">Ekart Only (Strict)</SelectItem>
+                      <SelectItem value="cheapest_any">Cheapest Available Courier</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Bigship Pickup Warehouse ID</Label>
+                  <div className="flex gap-2 mt-1">
+                    <Input
+                      type="number"
+                      value={settings.bigship_warehouse_id || ""}
+                      onChange={(e) => update("bigship_warehouse_id", e.target.value)}
+                      placeholder="Auto-detected if blank"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={detectingWarehouse}
+                      onClick={async () => {
+                        setDetectingWarehouse(true);
+                        try {
+                          const { data, error } = await supabase.functions.invoke("bigship-dispatch", {
+                            body: { action: "list_warehouses" },
+                          });
+                          if (error || !data?.success) {
+                            toast({
+                              title: "Warehouse lookup failed",
+                              description: data?.error || error?.message || "Ensure BIGSHIP_USERNAME and BIGSHIP_PASSWORD secrets are configured.",
+                              variant: "destructive",
+                            });
+                            return;
+                          }
+                          const first = data.warehouses?.[0];
+                          if (!first?.warehouseId) {
+                            toast({
+                              title: "No active warehouse returned",
+                              description: "Create a pickup address in Bigship Dashboard → Settings → Warehouse.",
+                              variant: "destructive",
+                            });
+                            return;
+                          }
+                          update("bigship_warehouse_id", String(first.warehouseId));
+                          toast({
+                            title: "Warehouse detected",
+                            description: `${first.warehouseName || "Pickup Warehouse"} (ID: ${first.warehouseId}, PIN: ${first.pincode || ""})`,
+                          });
+                        } finally {
+                          setDetectingWarehouse(false);
+                        }
+                      }}
+                    >
+                      {detectingWarehouse ? "Detecting…" : "Auto-Detect"}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div><Label>Default Weight (kg)</Label><Input type="number" step="0.1" value={settings.bigship_package_weight_kg || ""} onChange={(e) => update("bigship_package_weight_kg", e.target.value)} placeholder="0.5" /></div>
+                <div><Label>Length (cm)</Label><Input type="number" value={settings.bigship_package_length_cm || ""} onChange={(e) => update("bigship_package_length_cm", e.target.value)} placeholder="15" /></div>
+                <div><Label>Breadth (cm)</Label><Input type="number" value={settings.bigship_package_breadth_cm || ""} onChange={(e) => update("bigship_package_breadth_cm", e.target.value)} placeholder="12" /></div>
+                <div><Label>Height (cm)</Label><Input type="number" value={settings.bigship_package_height_cm || ""} onChange={(e) => update("bigship_package_height_cm", e.target.value)} placeholder="8" /></div>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

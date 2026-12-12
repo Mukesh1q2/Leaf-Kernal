@@ -318,9 +318,8 @@ const Cart = () => {
 
     toast({
       title: "Coupon applied!",
-      description: `${result.code} applied successfully — saved ₹${(result.discount_amount || 0).toFixed(2)}${
-        result.free_shipping ? " (Free Shipping)" : ""
-      }`,
+      description: `${result.code} applied successfully — saved ₹${(result.discount_amount || 0).toFixed(2)}${result.free_shipping ? " (Free Shipping)" : ""
+        }`,
     });
     setCouponLoading(false);
   };
@@ -817,8 +816,8 @@ const Cart = () => {
                 emailDispatched === true
                   ? `Transaction ID: ${response.razorpay_payment_id}. Order confirmation email sent.`
                   : emailDispatched === false
-                  ? `Transaction ID: ${response.razorpay_payment_id}. Order confirmed! Email delivery is pending; view full details on the confirmation page.`
-                  : `Transaction ID: ${response.razorpay_payment_id}. Your order is confirmed!`,
+                    ? `Transaction ID: ${response.razorpay_payment_id}. Order confirmed! Email delivery is pending; view full details on the confirmation page.`
+                    : `Transaction ID: ${response.razorpay_payment_id}. Your order is confirmed!`,
             });
             navigate(`/checkout/success?orderId=${encodeURIComponent(orderId)}`, {
               state: {
@@ -1119,9 +1118,8 @@ const Cart = () => {
                             setAddressError(null);
                             setFieldErrors({});
                           }}
-                          className={`text-left p-3.5 rounded-lg border transition-colors ${
-                            active ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-primary/40"
-                          }`}
+                          className={`text-left p-3.5 rounded-lg border transition-colors ${active ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-primary/40"
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="font-semibold text-sm text-foreground">{addr.full_name}</span>
@@ -1164,9 +1162,8 @@ const Cart = () => {
                           });
                         }}
                         placeholder="Recipient full name"
-                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                          fieldErrors.full_name ? "border-destructive focus:outline-destructive" : "border-border"
-                        }`}
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.full_name ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                       />
                       {fieldErrors.full_name && <p className="text-[11px] text-destructive mt-1">{fieldErrors.full_name}</p>}
                     </div>
@@ -1190,9 +1187,8 @@ const Cart = () => {
                           });
                         }}
                         placeholder="10-digit mobile (6-9XXXXXXXXX)"
-                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                          fieldErrors.phone ? "border-destructive focus:outline-destructive" : "border-border"
-                        }`}
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.phone ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                       />
                       {fieldErrors.phone && <p className="text-[11px] text-destructive mt-1">{fieldErrors.phone}</p>}
                     </div>
@@ -1215,9 +1211,8 @@ const Cart = () => {
                           });
                         }}
                         placeholder="House/Flat No., Building, Street"
-                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                          fieldErrors.address_line1 ? "border-destructive focus:outline-destructive" : "border-border"
-                        }`}
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.address_line1 ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                       />
                       {fieldErrors.address_line1 && (
                         <p className="text-[11px] text-destructive mt-1">{fieldErrors.address_line1}</p>
@@ -1255,9 +1250,8 @@ const Cart = () => {
                           });
                         }}
                         placeholder="City"
-                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                          fieldErrors.city ? "border-destructive focus:outline-destructive" : "border-border"
-                        }`}
+                        className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.city ? "border-destructive focus:outline-destructive" : "border-border"
+                          }`}
                       />
                       {fieldErrors.city && <p className="text-[11px] text-destructive mt-1">{fieldErrors.city}</p>}
                     </div>
@@ -1281,9 +1275,8 @@ const Cart = () => {
                             });
                           }}
                           placeholder="State"
-                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                            fieldErrors.state ? "border-destructive focus:outline-destructive" : "border-border"
-                          }`}
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.state ? "border-destructive focus:outline-destructive" : "border-border"
+                            }`}
                         />
                         {fieldErrors.state && <p className="text-[11px] text-destructive mt-1">{fieldErrors.state}</p>}
                       </div>
@@ -1311,9 +1304,8 @@ const Cart = () => {
                             });
                           }}
                           placeholder="6-digit PIN"
-                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${
-                            fieldErrors.pincode ? "border-destructive focus:outline-destructive" : "border-border"
-                          }`}
+                          className={`w-full px-3 py-2 text-sm border rounded-lg bg-background ${fieldErrors.pincode ? "border-destructive focus:outline-destructive" : "border-border"
+                            }`}
                         />
                         {fieldErrors.pincode && <p className="text-[11px] text-destructive mt-1">{fieldErrors.pincode}</p>}
                       </div>
@@ -1335,15 +1327,14 @@ const Cart = () => {
 
                 {user && (pincodeChecking || pincodeStatus) && (
                   <div
-                    className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
-                      pincodeChecking
-                        ? "bg-muted border-border text-muted-foreground"
-                        : pincodeStatus?.source === "invalid" || !pincodeStatus?.available
+                    className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${pincodeChecking
+                      ? "bg-muted border-border text-muted-foreground"
+                      : pincodeStatus?.source === "invalid" || !pincodeStatus?.available
                         ? "bg-destructive/10 border-destructive/20 text-destructive"
                         : pincodeStatus?.isEstimate
-                        ? "bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300"
-                        : "bg-primary/10 border-primary/20 text-primary"
-                    }`}
+                          ? "bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300"
+                          : "bg-primary/10 border-primary/20 text-primary"
+                      }`}
                   >
                     {pincodeChecking ? (
                       <>
@@ -1398,8 +1389,8 @@ const Cart = () => {
                               {appliedCoupon.freeShipping
                                 ? "Free Shipping"
                                 : appliedCoupon.discountType === "percentage"
-                                ? `${appliedCoupon.discountValue}% OFF`
-                                : `₹${appliedCoupon.discountValue} OFF`}
+                                  ? `${appliedCoupon.discountValue}% OFF`
+                                  : `₹${appliedCoupon.discountValue} OFF`}
                             </span>
                           </div>
                           {appliedCoupon.displayTitle && (
@@ -1564,9 +1555,9 @@ const Cart = () => {
                   checkoutLoading ||
                   Boolean(
                     user &&
-                      activeAddressPincode.length === 6 &&
-                      pincodeStatus &&
-                      !pincodeStatus.available
+                    activeAddressPincode.length === 6 &&
+                    pincodeStatus &&
+                    !pincodeStatus.available
                   )
                 }
                 className="w-full mt-6 py-3.5 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50 flex items-center justify-center gap-2"

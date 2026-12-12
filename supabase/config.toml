@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.newsletter-action]
 verify_jwt = false
+
+[functions.bigship-dispatch]
+verify_jwt = false

@@ -116,8 +116,8 @@ describe("Feature Controls & Master Admin Authorization", () => {
     });
   });
 
-  describe("3. Unconfigured Integrations Safety Guard", () => {
-    it("blocks enabling Automated Delhivery Tracking even by Master Admin", async () => {
+  describe("3. Payment & Logistics Integration Controls", () => {
+    it("blocks enabling Bigship Automated Shipping & Ekart Tracking without API secrets", async () => {
       const result = await updateFeatureFlag(
         "delhivery_tracking",
         true,
@@ -126,24 +126,35 @@ describe("Feature Controls & Master Admin Authorization", () => {
       );
       expect(result.success).toBe(false);
       expect(result.error).toContain("Cannot enable unconfigured feature");
-      expect(result.error).toContain("DELHIVERY_API_TOKEN");
+      expect(result.error).toContain("BIGSHIP_USERNAME");
     });
 
-    it("blocks enabling Razorpay Refund Webhooks even by Master Admin", async () => {
-      const result = await updateFeatureFlag(
+    it("allows Master Admin to toggle configured Razorpay Refund Webhooks", async () => {
+      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_configured).toBe(true);
+      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_enabled).toBe(true);
+      expect(isFeatureEnabledSync("razorpay_refunds")).toBe(true);
+      const disabled = await updateFeatureFlag(
+        "razorpay_refunds",
+        false,
+        true,
+        "master@uvediq.com"
+      );
+      expect(disabled.success).toBe(true);
+      expect(isFeatureEnabledSync("razorpay_refunds")).toBe(false);
+
+      const reEnabled = await updateFeatureFlag(
         "razorpay_refunds",
         true,
         true,
         "master@uvediq.com"
       );
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("Cannot enable unconfigured feature");
-      expect(result.error).toContain("payment.refunded");
+      expect(reEnabled.success).toBe(true);
+      expect(isFeatureEnabledSync("razorpay_refunds")).toBe(true);
     });
 
-    it("correctly identifies unconfigured status in synchronous helper", () => {
+    it("correctly identifies initial status in synchronous helper", () => {
       expect(isFeatureEnabledSync("delhivery_tracking")).toBe(false);
-      expect(isFeatureEnabledSync("razorpay_refunds")).toBe(false);
+      expect(isFeatureEnabledSync("razorpay_refunds")).toBe(true);
     });
   });
 
@@ -202,14 +213,14 @@ describe("Feature Controls & Master Admin Authorization", () => {
       expect(INITIAL_FEATURE_FLAGS.commerce_events.is_enabled).toBe(true);
     });
 
-    it("initializes unavailable integrations to false with explicit missing dependencies", () => {
+    it("initializes unconfigured vs live payment/shipping integration defaults safely", () => {
       expect(INITIAL_FEATURE_FLAGS.delhivery_tracking.is_enabled).toBe(false);
       expect(INITIAL_FEATURE_FLAGS.delhivery_tracking.is_configured).toBe(false);
-      expect(INITIAL_FEATURE_FLAGS.delhivery_tracking.missing_dependency).toBeTruthy();
+      expect(INITIAL_FEATURE_FLAGS.delhivery_tracking.missing_dependency).toContain("BIGSHIP_USERNAME");
 
-      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_enabled).toBe(false);
-      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_configured).toBe(false);
-      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.missing_dependency).toBeTruthy();
+      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_enabled).toBe(true);
+      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.is_configured).toBe(true);
+      expect(INITIAL_FEATURE_FLAGS.razorpay_refunds.missing_dependency).toBeNull();
     });
 
     it("broadcasts custom event upon feature toggle update", async () => {

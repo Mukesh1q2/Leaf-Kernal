@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatKolkataDate } from "@/lib/adminReports";
+import { supabase } from "@/integrations/supabase/client";
 
 export default function AdminFeatureControls() {
   const { isMaster } = useCmsAuth();
@@ -41,6 +42,7 @@ export default function AdminFeatureControls() {
   const { toast } = useToast();
 
   const [flags, setFlags] = useState<Record<FeatureKey, FeatureFlag> | null>(null);
+  const [bigshipStatus, setBigshipStatus] = useState<{ readyForAutoBooking?: boolean; missingSecrets?: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [updatingKey, setUpdatingKey] = useState<FeatureKey | null>(null);
@@ -56,7 +58,26 @@ export default function AdminFeatureControls() {
     setLoading(true);
     setLoadError(null);
     try {
-      const fetched = await getFeatureFlags(refresh);
+      const [fetched, bigshipRes] = await Promise.all([
+        getFeatureFlags(refresh),
+        supabase.functions.invoke("bigship-dispatch", { body: { action: "check_status" } }).catch(() => null),
+      ]);
+      if (bigshipRes?.data?.success) {
+        setBigshipStatus(bigshipRes.data);
+        if (bigshipRes.data.readyForAutoBooking && fetched.delhivery_tracking) {
+          fetched.delhivery_tracking = {
+            ...fetched.delhivery_tracking,
+            is_configured: true,
+            missing_dependency: null,
+          };
+        } else if (Array.isArray(bigshipRes.data.missingSecrets) && bigshipRes.data.missingSecrets.length > 0 && fetched.delhivery_tracking) {
+          fetched.delhivery_tracking = {
+            ...fetched.delhivery_tracking,
+            is_configured: false,
+            missing_dependency: `Missing Supabase Edge Function secret(s): ${bigshipRes.data.missingSecrets.join(", ")}. Add them in Supabase Dashboard → Edge Functions → Secrets.`,
+          };
+        }
+      }
       setFlags(fetched);
     } catch (err: any) {
       setLoadError(err?.message || "Failed to load feature controls.");
@@ -282,25 +303,40 @@ export default function AdminFeatureControls() {
             </div>
           </div>
 
-          {/* Group 4: Unavailable Integrations (No switches) */}
+          {/* Group 4: Payment & Logistics Integrations */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold tracking-wide uppercase text-muted-foreground">
-                Unavailable Integrations (Audit Found Incomplete)
+                Payment &amp; Logistics Integrations
               </h3>
-              <Badge variant="secondary" className="text-xs">
-                Switches Disabled by Design
-              </Badge>
+              {bigshipStatus && !bigshipStatus.readyForAutoBooking && (
+                <Badge variant="secondary" className="text-xs">
+                  Bigship Auto-Push Needs Secrets
+                </Badge>
+              )}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <UnconfiguredIntegrationCard
-                flag={flags.delhivery_tracking}
-                formatIST={formatIST}
-              />
-              <UnconfiguredIntegrationCard
-                flag={flags.razorpay_refunds}
-                formatIST={formatIST}
-              />
+              {flags.razorpay_refunds.is_configured ? (
+                <FeatureControlCard
+                  flag={flags.razorpay_refunds}
+                  isUpdating={updatingKey === "razorpay_refunds"}
+                  onToggle={(next) => requestToggle("razorpay_refunds", next)}
+                  formatIST={formatIST}
+                />
+              ) : (
+                <UnconfiguredIntegrationCard flag={flags.razorpay_refunds} formatIST={formatIST} />
+              )}
+
+              {flags.delhivery_tracking.is_configured ? (
+                <FeatureControlCard
+                  flag={flags.delhivery_tracking}
+                  isUpdating={updatingKey === "delhivery_tracking"}
+                  onToggle={(next) => requestToggle("delhivery_tracking", next)}
+                  formatIST={formatIST}
+                />
+              ) : (
+                <UnconfiguredIntegrationCard flag={flags.delhivery_tracking} formatIST={formatIST} />
+              )}
             </div>
           </div>
         </div>

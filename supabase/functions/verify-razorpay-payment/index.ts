@@ -5,6 +5,7 @@ import {
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
 import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
+import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
 
 const ALLOWED_ORIGINS = [
   "https://leafandkernel.com",
@@ -276,11 +277,39 @@ serve(async (req) => {
 
     const customerEmailSent = emailResults?.customer?.status === "sent";
 
+    // Auto-push confirmed order to Bigship & book cheapest Ekart courier (best-effort; never fail paid order)
+    let bigshipBooking = null;
+    try {
+      const credStatus = getBigshipCredentialStatus();
+      const { data: autoSetting } = await supabase
+        .from("site_settings")
+        .select("value")
+        .eq("key", "bigship_auto_dispatch")
+        .maybeSingle();
+
+      const autoDispatchEnabled = autoSetting?.value !== "false";
+      if (autoDispatchEnabled && credStatus.readyForAutoBooking) {
+        bigshipBooking = await bookOrderOnBigship({ supabase, orderId: order_id });
+        if (!bigshipBooking.success) {
+          await notifyAdminStaffInApp({
+            supabase,
+            orderId: order_id,
+            type: "bigship_failure",
+            title: `🚚 Bigship Auto-Book Failed (#${order_id.slice(0, 8).toUpperCase()})`,
+            message: bigshipBooking.error || "Retry Bigship booking from Admin → Deliveries.",
+          });
+        }
+      }
+    } catch (shipErr) {
+      console.warn("[VERIFY] Bigship auto-booking exception:", shipErr);
+    }
+
     return new Response(JSON.stringify({
       success: true,
       order_id,
       email_dispatched: customerEmailSent,
       email_results: emailResults,
+      bigship_booking: bigshipBooking,
     }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
