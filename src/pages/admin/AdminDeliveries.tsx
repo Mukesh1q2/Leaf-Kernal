@@ -209,31 +209,32 @@ const AdminDeliveries = () => {
   };
 
   const syncAllActiveOrders = async () => {
-    const activeWithAwb = orders.filter(
-      (o) => o.delivery?.tracking_id && o.delivery?.status !== "delivered" && o.status !== "cancelled"
-    );
-
-    if (activeWithAwb.length === 0) {
-      return toast.info("No active in-transit shipments found with tracking IDs.");
-    }
-
     setSyncingAll(true);
-    let successCount = 0;
+    try {
+      const { data, error } = await supabase.functions.invoke("sync-bigship-deliveries", {
+        body: { limit: 60 },
+      });
 
-    // Sync active shipments in parallel chunks of 4 for faster batch refresh
-    for (let i = 0; i < activeWithAwb.length; i += 4) {
-      const batch = activeWithAwb.slice(i, i + 4);
-      const results = await Promise.allSettled(
-        batch.map((o) => syncBigshipToDelivery(o.id, o.delivery.tracking_id))
-      );
-      for (const r of results) {
-        if (r.status === "fulfilled" && r.value.success) successCount++;
+      if (error || !data?.success) {
+        toast.error(data?.error || error?.message || "Bigship batch sync failed.");
+        return;
       }
-    }
 
-    setSyncingAll(false);
-    toast.success(`Bigship sync complete: ${successCount}/${activeWithAwb.length} shipments updated.`);
-    load();
+      if ((data.total || 0) === 0) {
+        toast.info("No active in-transit shipments found with tracking IDs.");
+      } else {
+        toast.success(
+          `Bigship sync complete: ${data.synced}/${data.total} shipments updated${
+            data.notFound ? ` (${data.notFound} awaiting first carrier scan)` : ""
+          }.`
+        );
+      }
+      await load(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Bigship batch sync failed.");
+    } finally {
+      setSyncingAll(false);
+    }
   };
 
   const save = async () => {

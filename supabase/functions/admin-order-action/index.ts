@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { cancelOrderOnBigship } from "../_shared/bigship-client.ts";
 import { sendOrderLifecycleNotification } from "../_shared/order-notifications.ts";
 
 const ALLOWED_ORIGINS = [
@@ -239,11 +240,20 @@ serve(async (req) => {
         );
       }
 
-      // Sync delivery record status to returned
-      await supabase
-        .from("deliveries" as any)
-        .update({ status: "returned", updated_at: nowIso })
-        .eq("order_id", order.id);
+      // Sync delivery record status to returned (and auto-cancel Bigship shipment if not yet delivered)
+      let bigshipCancel: any = null;
+      if (order.status !== "delivered") {
+        bigshipCancel = await cancelOrderOnBigship({
+          supabase,
+          orderId: order.id,
+          actorUserId: user.id,
+        });
+      } else {
+        await supabase
+          .from("deliveries" as any)
+          .update({ status: "returned", updated_at: nowIso })
+          .eq("order_id", order.id);
+      }
 
       // Idempotently restore redeemed loyalty points
       if (order.user_id && order.loyalty_points_redeemed && order.loyalty_points_redeemed > 0) {
@@ -308,6 +318,7 @@ serve(async (req) => {
         refund_id: refundId,
         refund_amount: refundAmountInr,
         email_result: emailResult,
+        bigship_cancel: bigshipCancel,
       });
     }
 
@@ -396,6 +407,15 @@ serve(async (req) => {
         return json({ error: updErr.message || "Failed to update order status." }, 400);
       }
 
+      let bigshipCancel: any = null;
+      if (newStatus === "cancelled") {
+        bigshipCancel = await cancelOrderOnBigship({
+          supabase,
+          orderId: order.id,
+          actorUserId: user.id,
+        });
+      }
+
       await supabase.from("admin_activity_log").insert({
         user_id: user.id,
         action: "update",
@@ -442,6 +462,7 @@ serve(async (req) => {
         tracking_id: trackingId || null,
         carrier: carrier || null,
         email_result: emailResult,
+        bigship_cancel: bigshipCancel,
       });
     }
 

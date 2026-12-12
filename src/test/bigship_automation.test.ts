@@ -3,9 +3,11 @@ import {
   selectPreferredBigshipCourier,
   buildBigshipDomesticB2cPayload,
   calculateOrderParcelDimensions,
+  cancelOrderOnBigship,
   sanitizeIndianPhone10,
   formatBigshipUtcDate,
 } from "../../supabase/functions/_shared/bigship-client";
+import { mapBigshipTrackingStatus } from "../../supabase/functions/_shared/bigship-tracking-sync";
 
 describe("Bigship Automated Order Booking & Ekart Selection", () => {
   const sampleRates = [
@@ -147,5 +149,26 @@ describe("Bigship Automated Order Booking & Ekart Selection", () => {
       breadthCm: 15,
       heightCm: 15,
     });
+  });
+
+  it("maps Bigship tracking tags consistently and skips cancel when no Bigship order exists", async () => {
+    expect(mapBigshipTrackingStatus("Out for Delivery")).toBe("out_for_delivery");
+    expect(mapBigshipTrackingStatus("In-Transit")).toBe("shipped");
+    expect(mapBigshipTrackingStatus("Delivered")).toBe("delivered");
+    expect(mapBigshipTrackingStatus("RTO Delivered")).toBe("returned");
+    expect(mapBigshipTrackingStatus("Manifested")).toBe("packed");
+
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { bigship_order_id: null, bigship_sync_status: "not_pushed" } }),
+          }),
+        }),
+      }),
+    };
+
+    const res = await cancelOrderOnBigship({ supabase: mockSupabase, orderId: "order-123" });
+    expect(res).toEqual({ success: true, skipped: true, orderId: "order-123" });
   });
 });

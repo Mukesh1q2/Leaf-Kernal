@@ -781,3 +781,110 @@ export async function bookOrderOnBigship(params: {
     };
   }
 }
+
+export interface BigshipCancelResult {
+  success: boolean;
+  skipped?: boolean;
+  orderId: string;
+  customGlobalOrderId?: string | null;
+  error?: string;
+}
+
+/**
+ * Cancels an already-booked shipment on Bigship (before Rider-Assigned pickup).
+ * Non-fatal to DB cancellation: surfaces detailed error if Bigship rejects cancellation.
+ */
+export async function cancelOrderOnBigship(params: {
+  supabase: any;
+  orderId: string;
+  actorUserId?: string | null;
+}): Promise<BigshipCancelResult> {
+  const { supabase, orderId } = params;
+  try {
+    const { data: delivery } = await supabase
+      .from("deliveries")
+      .select("id, bigship_order_id, bigship_sync_status, tracking_id, carrier, status, timeline")
+      .eq("order_id", orderId)
+      .maybeSingle();
+
+    if (!delivery?.bigship_order_id || delivery.bigship_sync_status === "cancelled") {
+      return { success: true, skipped: true, orderId };
+    }
+
+    const customGlobalOrderId = String(delivery.bigship_order_id).trim();
+    const credStatus = getBigshipCredentialStatus();
+    if (!credStatus.readyForAutoBooking) {
+      return {
+        success: false,
+        orderId,
+        customGlobalOrderId,
+        error: `Bigship credentials missing: ${credStatus.missingSecrets.join(", ")}`,
+      };
+    }
+
+    const token = await loginBigship();
+    await bigshipRequest(`/api/outbound/cancel-order`, {
+      method: "POST",
+      token,
+      jsonBody: { CustomGlobalOrderId: customGlobalOrderId },
+    });
+
+    const nowIso = new Date().toISOString();
+    const existingTimeline = Array.isArray(delivery.timeline) ? delivery.timeline : [];
+    await supabase
+      .from("deliveries")
+      .update({
+        status: "returned",
+        bigship_sync_status: "cancelled",
+        bigship_error: null,
+        timeline: [
+          ...existingTimeline,
+          {
+            status: "returned",
+            timestamp: nowIso,
+            message: `Cancelled shipment on Bigship (#${customGlobalOrderId})`,
+          },
+        ],
+        updated_at: nowIso,
+      })
+      .eq("order_id", orderId);
+
+    if (params.actorUserId) {
+      await supabase.from("admin_activity_log").insert({
+        user_id: params.actorUserId,
+        action: "bigship_cancel",
+        entity_type: "delivery",
+        entity_id: orderId,
+        details: {
+          customGlobalOrderId,
+          awb: delivery.tracking_id || null,
+          carrier: delivery.carrier || null,
+        },
+      });
+    }
+
+    return {
+      success: true,
+      orderId,
+      customGlobalOrderId,
+    };
+  } catch (err: any) {
+    const errMsg = err instanceof Error ? err.message : String(err || "Bigship cancel-order failed");
+    try {
+      await supabase
+        .from("deliveries")
+        .update({
+          bigship_error: errMsg.slice(0, 500),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("order_id", orderId);
+    } catch {
+      // Ignore secondary DB failure while surfacing error
+    }
+    return {
+      success: false,
+      orderId,
+      error: errMsg,
+    };
+  }
+}

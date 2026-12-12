@@ -27,6 +27,7 @@ import {
 import { format } from "date-fns";
 import {
   fetchBigshipTracking,
+  syncBigshipToDelivery,
   mapBigshipStatus,
   BigshipTrackingResult,
 } from "@/services/bigshipTracking";
@@ -103,10 +104,17 @@ const TrackOrder = () => {
   const awbParam = searchParams.get("awb") || "";
   const emailParam = searchParams.get("email") || "";
 
-  const loadBigshipForDelivery = async (awbNumber: string) => {
+  const loadBigshipForDelivery = async (awbNumber: string, syncOrderId?: string) => {
     if (!awbNumber) return;
     setBigshipLoading(true);
     try {
+      if (userId && syncOrderId) {
+        const synced = await syncBigshipToDelivery(syncOrderId, awbNumber);
+        if (synced.success && synced.data) {
+          setBigshipTracking(synced.data);
+          return;
+        }
+      }
       const result = await fetchBigshipTracking(awbNumber);
       if (result.success) {
         setBigshipTracking(result);
@@ -248,7 +256,7 @@ const TrackOrder = () => {
         if (!dErr) {
           setDelivery(d);
           if (d?.tracking_id && o && !["cancelled", "refunded", "pending"].includes(o.status)) {
-            void loadBigshipForDelivery(d.tracking_id);
+            void loadBigshipForDelivery(d.tracking_id, o.id);
           }
         }
       } catch {

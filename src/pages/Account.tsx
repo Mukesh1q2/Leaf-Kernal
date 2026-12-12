@@ -9,6 +9,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import { useMySubscriptions, updateSubscriptionStatus, skipNextCharge } from "@/lib/subscriptions";
 import { reorderFromOrder } from "@/lib/reorder";
+import { formatOrderDeliverySummary } from "@/lib/orderDeliveryDisplay";
 import { trackActivity } from "@/lib/activity";
 import ProductImage from "@/components/ProductImage";
 
@@ -108,7 +109,27 @@ const Account = () => {
       setOrdersError("Could not load your orders right now.");
       return;
     }
-    setOrders(data || []);
+
+    const orderRows = data || [];
+    const orderIds = orderRows.map((o: any) => o.id);
+    const deliveryMap = new Map<string, any>();
+
+    if (orderIds.length > 0) {
+      const { data: deliveriesData } = await (supabase.from("deliveries" as any) as any)
+        .select("order_id, carrier, tracking_id, status, estimated_delivery, bigship_sync_status")
+        .in("order_id", orderIds);
+
+      (deliveriesData || []).forEach((d: any) => {
+        if (d?.order_id) deliveryMap.set(d.order_id, d);
+      });
+    }
+
+    setOrders(
+      orderRows.map((o: any) => ({
+        ...o,
+        delivery: deliveryMap.get(o.id) || null,
+      }))
+    );
   };
 
   useEffect(() => {
@@ -322,41 +343,66 @@ const Account = () => {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {orders.map(order => (
-                      <div key={order.id} className="bg-background border border-border rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
-                        <div>
-                          <p className="font-medium text-foreground text-sm">Order #{order.id.slice(0, 8)}</p>
-                          <p className="text-xs text-muted-foreground">{new Date(order.created_at).toLocaleDateString()}</p>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <div className="text-right">
-                            <p className="font-bold text-foreground">₹{order.total}</p>
-                            <span className={`text-xs font-medium px-2 py-0.5 rounded-full capitalize ${
-                              order.status === "delivered"
-                                ? "bg-leaf/10 text-secondary"
-                                : order.status === "cancelled" || order.status === "refunded"
-                                ? "bg-destructive/10 text-destructive"
-                                : order.status === "pending"
-                                ? "bg-muted text-muted-foreground"
-                                : "bg-gold-light text-accent-foreground"
-                            }`}>{order.status}</span>
+                    {orders.map((order) => {
+                      const summary = formatOrderDeliverySummary(order, order.delivery);
+                      const badgeCls =
+                        summary.badgeTone === "delivered"
+                          ? "bg-leaf/10 text-secondary"
+                          : summary.badgeTone === "cancelled"
+                          ? "bg-destructive/10 text-destructive"
+                          : summary.badgeTone === "pending"
+                          ? "bg-muted text-muted-foreground"
+                          : "bg-gold-light text-accent-foreground";
+
+                      return (
+                        <div key={order.id} className="bg-background border border-border rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
+                          <div className="space-y-1">
+                            <p className="font-medium text-foreground text-sm">Order #{order.id.slice(0, 8).toUpperCase()}</p>
+                            <p className="text-xs text-muted-foreground">
+                              Ordered {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                              {summary.estimatedDeliveryLabel && (
+                                <>
+                                  {" · "}
+                                  <span className="font-medium text-foreground">{summary.estimatedDeliveryLabel}</span>
+                                </>
+                              )}
+                            </p>
+                            {(summary.carrierLabel || summary.trackingId) && (
+                              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
+                                <Truck size={11} className="text-secondary shrink-0" />
+                                {summary.carrierLabel && <span className="font-medium text-foreground">{summary.carrierLabel}</span>}
+                                {summary.trackingId && (
+                                  <span className="font-mono bg-muted px-1.5 py-0.5 rounded text-foreground">
+                                    AWB: {summary.trackingId}
+                                  </span>
+                                )}
+                              </p>
+                            )}
                           </div>
-                          <Link
-                            to={`/track/${order.id}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:bg-forest-light transition-colors"
-                          >
-                            <Truck size={12} /> Track
-                          </Link>
-                          <button
-                            onClick={() => handleReorder(order.id)}
-                            disabled={reordering === order.id}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-muted text-foreground disabled:opacity-50"
-                          >
-                            {reordering === order.id ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Reorder
-                          </button>
+                          <div className="flex items-center gap-3">
+                            <div className="text-right">
+                              <p className="font-bold text-foreground">₹{order.total}</p>
+                              <span className={`text-xs font-medium px-2 py-0.5 rounded-full capitalize ${badgeCls}`}>
+                                {summary.stageLabel}
+                              </span>
+                            </div>
+                            <Link
+                              to={`/track/${order.id}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:bg-forest-light transition-colors"
+                            >
+                              <Truck size={12} /> Track
+                            </Link>
+                            <button
+                              onClick={() => handleReorder(order.id)}
+                              disabled={reordering === order.id}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-muted text-foreground disabled:opacity-50"
+                            >
+                              {reordering === order.id ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Reorder
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

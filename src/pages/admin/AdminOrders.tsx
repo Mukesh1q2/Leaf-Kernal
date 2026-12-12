@@ -283,7 +283,19 @@ const AdminOrders = () => {
           ? " (customer email failed — saved in Outbox for retry)"
           : "";
 
-      toast({ title: `Order updated to ${newStatus}${emailSuffix}` });
+      const bigshipCancel = data?.bigship_cancel;
+      let bigshipNote = "";
+      if (bigshipCancel && !bigshipCancel.skipped) {
+        bigshipNote = bigshipCancel.success
+          ? ` Bigship shipment #${bigshipCancel.customGlobalOrderId} cancelled.`
+          : ` Bigship cancel warning: ${bigshipCancel.error || "Cancel manually in Bigship portal."}`;
+      }
+
+      toast({
+        title: `Order updated to ${newStatus}${emailSuffix}`,
+        description: bigshipNote.trim() || undefined,
+        variant: bigshipCancel && !bigshipCancel.skipped && !bigshipCancel.success ? "destructive" : "default",
+      });
       await fetchOrders(true);
       return true;
     } catch (err: any) {
@@ -395,11 +407,18 @@ const AdminOrders = () => {
       }
 
       const mailStatus = data?.email_result?.status;
+      const bigshipCancel = data?.bigship_cancel;
+      const bigshipMsg =
+        bigshipCancel && !bigshipCancel.skipped
+          ? bigshipCancel.success
+            ? ` Bigship shipment #${bigshipCancel.customGlobalOrderId} cancelled.`
+            : ` Note: Bigship cancel failed (${bigshipCancel.error}).`
+          : "";
       toast({
         title: "Razorpay Refund Issued",
         description: `Refund ${data.refund_id || ""} processed for ₹${Number(data.refund_amount || refundDialog.order.total).toFixed(2)}.${
           mailStatus === "failed" ? " Refund email failed — queued in outbox for retry." : ""
-        }`,
+        }${bigshipMsg}`,
       });
       setRefundDialog({ open: false, order: null, reason: "", submitting: false, error: null });
       await fetchOrders(true);
