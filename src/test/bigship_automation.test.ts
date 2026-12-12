@@ -3,6 +3,7 @@ import {
   selectPreferredBigshipCourier,
   buildBigshipDomesticB2cPayload,
   calculateOrderParcelDimensions,
+  buildBigshipInvoicePdf,
   cancelOrderOnBigship,
   sanitizeIndianPhone10,
   formatBigshipUtcDate,
@@ -170,5 +171,24 @@ describe("Bigship Automated Order Booking & Ekart Selection", () => {
 
     const res = await cancelOrderOnBigship({ supabase: mockSupabase, orderId: "order-123" });
     expect(res).toEqual({ success: true, skipped: true, orderId: "order-123" });
+  });
+
+  it("builds a valid PDF 1.4 invoice buffer for Bigship place-order InvoiceData", () => {
+    const pdfBytes = buildBigshipInvoicePdf({
+      invoiceNo: "LK-46038A07",
+      orderDate: "2026-12-13 00:10:00",
+      customerName: "Sonakshi Sharma",
+      shippingAddress: "F-6/38 Sector-15 Rohini, New Delhi, Delhi, 110089",
+      items: [{ name: "UVEDIQ Jumbo Phool Makhana 200g", quantity: 1, price: 299 }],
+      totalAmount: 299,
+    });
+    const text = new TextDecoder().decode(pdfBytes);
+
+    expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(text).toContain("Tax Invoice: LK-46038A07");
+    expect(text).toContain("UVEDIQ Jumbo Phool Makhana 200g");
+    expect(text).toContain("Total Paid: Rs. 299.00");
+    expect(text).toContain("xref");
   });
 });

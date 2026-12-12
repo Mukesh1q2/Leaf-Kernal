@@ -267,6 +267,91 @@ export function sanitizeIndianPhone10(rawPhone?: string | null): string {
   return digits.padEnd(10, "0");
 }
 
+function toPdfAscii(val: unknown): string {
+  return String(val ?? "")
+    .replace(/₹/g, "Rs.")
+    .replace(/[^\x20-\x7E]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapePdfLiteral(val: string): string {
+  return val.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+/**
+ * Generates a compact, standards-compliant single-page PDF invoice (PDF 1.4)
+ * for Bigship's multipart `InvoiceData` requirement during `place-order`.
+ */
+export function buildBigshipInvoicePdf(params: {
+  invoiceNo: string;
+  orderDate: string;
+  customerName: string;
+  shippingAddress: string;
+  items: Array<{ name: string; quantity: number; price: number }>;
+  totalAmount: number;
+}): Uint8Array {
+  const lines: string[] = [
+    "LEAF & KERNEL SUPERFOODS CO. (UVEDIQ)",
+    `Tax Invoice: ${toPdfAscii(params.invoiceNo)}`,
+    `Order Date (UTC): ${toPdfAscii(params.orderDate)}`,
+    `Customer: ${toPdfAscii(params.customerName).slice(0, 70)}`,
+    `Ship To: ${toPdfAscii(params.shippingAddress).slice(0, 82)}`,
+    "--------------------------------------------------------------------",
+  ];
+
+  const safeItems = Array.isArray(params.items) && params.items.length > 0
+    ? params.items.slice(0, 12)
+    : [{ name: "UVEDIQ Superfood Order", quantity: 1, price: params.totalAmount }];
+
+  for (const item of safeItems) {
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const lineAmt = (Number(item.price) || 0) * qty;
+    lines.push(
+      `${toPdfAscii(item.name).slice(0, 44)}  x${qty}  = Rs. ${lineAmt.toFixed(2)}`
+    );
+  }
+
+  lines.push("--------------------------------------------------------------------");
+  lines.push(`Total Paid: Rs. ${Number(params.totalAmount || 0).toFixed(2)}`);
+
+  const textOps: string[] = ["BT", "/F1 11 Tf", "50 750 Td", "16 TL"];
+  lines.forEach((line, idx) => {
+    const safe = escapePdfLiteral(line);
+    if (idx === 0) {
+      textOps.push(`(${safe}) Tj`);
+    } else {
+      textOps.push(`T* (${safe}) Tj`);
+    }
+  });
+  textOps.push("ET");
+
+  const streamContent = textOps.join("\n");
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+  ];
+
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(body.length);
+    body += obj;
+  }
+
+  const xrefOffset = body.length;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return new TextEncoder().encode(body + xref + trailer);
+}
+
 export async function loginBigship(): Promise<string> {
   if (cachedToken && cachedToken.expiresAtMs > Date.now() + 120_000) {
     return cachedToken.token;
@@ -673,10 +758,40 @@ export async function bookOrderOnBigship(params: {
     );
 
     // 6. Place / Manifest Order on Bigship (multipart/form-data for domestic_b2c)
+    // Always attach a generated PDF invoice as InvoiceData when invoiceType="uploaded",
+    // because Bigship validates "Invoice file data is mandatory." in production.
+    const addrSnap = (order.address_snapshot || {}) as Record<string, any>;
+    const invoiceNo = `LK-${String(order.id).slice(0, 8).toUpperCase()}`;
+    const invoicePdfBytes = buildBigshipInvoicePdf({
+      invoiceNo,
+      orderDate: formatBigshipUtcDate(order.created_at),
+      customerName: String(addrSnap.full_name || addrSnap.name || "Customer"),
+      shippingAddress: [
+        addrSnap.address_line1 || addrSnap.address,
+        addrSnap.address_line2,
+        addrSnap.city,
+        addrSnap.state,
+        addrSnap.pincode,
+      ]
+        .filter(Boolean)
+        .join(", "),
+      items: (orderItems || []).map((it: any) => ({
+        name: String(it.product_name || "Wellness Product"),
+        quantity: Number(it.quantity) || 1,
+        price: Number(it.price) || 0,
+      })),
+      totalAmount: Number(order.total || order.subtotal || 0),
+    });
+
     const formData = new FormData();
     formData.append("MasterCustomOrderId", customGlobalOrderId);
     formData.append("courierId", String(selected.courierId));
     formData.append("invoiceType", "uploaded");
+    formData.append(
+      "InvoiceData",
+      new Blob([invoicePdfBytes], { type: "application/pdf" }),
+      `${invoiceNo}.pdf`
+    );
     formData.append("riskTypeId", riskTypeId);
 
     const placeRes = await bigshipRequest(`/api/outbound/place-order`, {

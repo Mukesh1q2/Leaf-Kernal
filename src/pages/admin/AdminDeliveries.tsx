@@ -19,6 +19,20 @@ import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
 
 const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delayed", "delivered", "returned"];
 
+async function extractInvokeError(error: any, data: any, fallback: string): Promise<string> {
+  if (data?.error) return String(data.error);
+  const ctx = error?.context;
+  if (ctx && typeof ctx.json === "function") {
+    try {
+      const payload = await ctx.json();
+      if (payload?.error) return String(payload.error);
+    } catch {
+      // Ignore parse error and fall back to error message
+    }
+  }
+  return error?.message || fallback;
+}
+
 const AdminDeliveries = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -173,7 +187,8 @@ const AdminDeliveries = () => {
         body: { action: "create_and_book", order_id: orderId, force_retry: forceRetry },
       });
       if (error || !data?.success) {
-        toast.error(data?.error || error?.message || "Bigship booking failed.");
+        const msg = await extractInvokeError(error, data, "Bigship booking failed.");
+        toast.error(msg);
         await load(true);
         return;
       }
@@ -197,7 +212,8 @@ const AdminDeliveries = () => {
         body: { action: "download_document", order_id: orderId, document_type: docType },
       });
       if (error || !data?.success || !data?.url) {
-        toast.error(data?.error || error?.message || `Could not download Bigship ${docType}.`);
+        const msg = await extractInvokeError(error, data, `Could not download Bigship ${docType}.`);
+        toast.error(msg);
         return;
       }
       window.open(data.url, "_blank", "noopener,noreferrer");
