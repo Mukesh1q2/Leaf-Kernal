@@ -166,6 +166,101 @@ export function formatBigshipUtcDate(isoOrDate?: string | Date | null): string {
   )}:${pad(target.getUTCMinutes())}:${pad(target.getUTCSeconds())}`;
 }
 
+export interface ParcelDimensionFallback {
+  weightKg: number;
+  lengthCm: number;
+  breadthCm: number;
+  heightCm: number;
+}
+
+export interface ComputedParcelDimensions {
+  weightKg: number;
+  totalGrams: number;
+  lengthCm: number;
+  breadthCm: number;
+  heightCm: number;
+}
+
+/**
+ * Compute total parcel weight (kg) and bounding box dimensions (cm) from order items
+ * using each product's weight_grams, length_cm, width_cm, height_cm (stacking along each
+ * item's slimmest axis for multi-item parcels while preserving single-item dimensions).
+ */
+export function calculateOrderParcelDimensions(
+  orderItems: Array<{
+    quantity?: number | null;
+    product?: {
+      weight_grams?: number | null;
+      length_cm?: number | null;
+      width_cm?: number | null;
+      height_cm?: number | null;
+    } | null;
+  }>,
+  fallback: ParcelDimensionFallback
+): ComputedParcelDimensions {
+  const safeFallbackWeightGrams = Math.max(100, Math.round((Number(fallback.weightKg) || 0.25) * 1000));
+  const safeFallbackL = Math.max(1, Math.round(Number(fallback.lengthCm) || 15));
+  const safeFallbackW = Math.max(1, Math.round(Number(fallback.breadthCm) || 12));
+  const safeFallbackH = Math.max(1, Math.round(Number(fallback.heightCm) || 8));
+
+  const items = Array.isArray(orderItems) ? orderItems : [];
+  if (items.length === 0) {
+    return {
+      weightKg: Math.max(0.1, Math.round((safeFallbackWeightGrams / 1000) * 100) / 100),
+      totalGrams: safeFallbackWeightGrams,
+      lengthCm: safeFallbackL,
+      breadthCm: safeFallbackW,
+      heightCm: safeFallbackH,
+    };
+  }
+
+  let totalUnits = 0;
+  let totalGrams = 0;
+  let singleItemDims: [number, number, number] | null = null;
+  let maxLongest = 0;
+  let maxMedium = 0;
+  let stackedThickness = 0;
+
+  for (const item of items) {
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const prod = item.product;
+    const itemGrams =
+      prod?.weight_grams && Number(prod.weight_grams) > 0
+        ? Number(prod.weight_grams)
+        : safeFallbackWeightGrams;
+    const l = prod?.length_cm && Number(prod.length_cm) > 0 ? Number(prod.length_cm) : safeFallbackL;
+    const w = prod?.width_cm && Number(prod.width_cm) > 0 ? Number(prod.width_cm) : safeFallbackW;
+    const h = prod?.height_cm && Number(prod.height_cm) > 0 ? Number(prod.height_cm) : safeFallbackH;
+
+    totalUnits += qty;
+    totalGrams += itemGrams * qty;
+    singleItemDims = [Math.max(1, Math.round(l)), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
+
+    const sorted = [l, w, h].sort((a, b) => b - a);
+    maxLongest = Math.max(maxLongest, sorted[0]);
+    maxMedium = Math.max(maxMedium, sorted[1]);
+    stackedThickness += sorted[2] * qty;
+  }
+
+  if (totalUnits === 1 && singleItemDims) {
+    return {
+      weightKg: Math.max(0.1, Math.round((totalGrams / 1000) * 100) / 100),
+      totalGrams,
+      lengthCm: singleItemDims[0],
+      breadthCm: singleItemDims[1],
+      heightCm: singleItemDims[2],
+    };
+  }
+
+  return {
+    weightKg: Math.max(0.1, Math.round((totalGrams / 1000) * 100) / 100),
+    totalGrams,
+    lengthCm: Math.max(1, Math.round(maxLongest)),
+    breadthCm: Math.max(1, Math.round(stackedThickness)),
+    heightCm: Math.max(1, Math.round(maxMedium)),
+  };
+}
+
 export function sanitizeIndianPhone10(rawPhone?: string | null): string {
   const digits = String(rawPhone || "").replace(/\D/g, "");
   if (digits.length >= 10) return digits.slice(-10);
@@ -438,7 +533,7 @@ export async function bookOrderOnBigship(params: {
           .maybeSingle(),
         supabase
           .from("order_items")
-          .select("id, product_name, price, quantity")
+          .select("id, product_id, product_name, price, quantity, product:products(weight_grams, length_cm, width_cm, height_cm)")
           .eq("order_id", orderId),
         supabase
           .from("deliveries")
@@ -495,10 +590,17 @@ export async function bookOrderOnBigship(params: {
     const configuredWarehouseId = Number(
       readEnv("BIGSHIP_WAREHOUSE_ID") || settings.get("bigship_warehouse_id") || 0
     );
-    const weightKg = Math.max(0.1, Number(settings.get("bigship_package_weight_kg")) || 0.5);
-    const lengthCm = Math.max(1, Number(settings.get("bigship_package_length_cm")) || 15);
-    const breadthCm = Math.max(1, Number(settings.get("bigship_package_breadth_cm")) || 12);
-    const heightCm = Math.max(1, Number(settings.get("bigship_package_height_cm")) || 8);
+    const fallbackParcel: ParcelDimensionFallback = {
+      weightKg: Math.max(0.1, Number(settings.get("bigship_package_weight_kg")) || 0.25),
+      lengthCm: Math.max(1, Number(settings.get("bigship_package_length_cm")) || 15),
+      breadthCm: Math.max(1, Number(settings.get("bigship_package_breadth_cm")) || 12),
+      heightCm: Math.max(1, Number(settings.get("bigship_package_height_cm")) || 8),
+    };
+    const parcel = calculateOrderParcelDimensions(orderItems || [], fallbackParcel);
+    const weightKg = parcel.weightKg;
+    const lengthCm = parcel.lengthCm;
+    const breadthCm = parcel.breadthCm;
+    const heightCm = parcel.heightCm;
     const riskTypeId = String(settings.get("bigship_risk_type_id") || "2");
 
     // 2. Authenticate with Bigship

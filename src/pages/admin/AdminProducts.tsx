@@ -45,6 +45,10 @@ interface Product {
   gallery_urls?: string[] | null;
   seo_title?: string | null;
   seo_description?: string | null;
+  weight_grams?: number | null;
+  length_cm?: number | null;
+  width_cm?: number | null;
+  height_cm?: number | null;
 }
 
 const emptyForm = {
@@ -52,6 +56,7 @@ const emptyForm = {
   stock_quantity: "100", is_active: true, is_featured: false, badge: "",
   ingredients: "", how_to_use: "", benefits: "", category_id: "",
   image_url: "", gallery_urls: [] as string[], seo_title: "", seo_description: "",
+  weight_grams: "200", length_cm: "20", width_cm: "10", height_cm: "15",
 };
 
 const AdminProducts = () => {
@@ -192,7 +197,7 @@ const AdminProducts = () => {
       const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: concerns }] = await Promise.all([
         supabase
           .from("products")
-          .select("id, name, slug, price, original_price, stock_quantity, is_active, is_featured, badge, category_id, image_url, created_at")
+          .select("id, name, slug, price, original_price, stock_quantity, is_active, is_featured, badge, category_id, image_url, created_at, weight_grams, length_cm, width_cm, height_cm")
           .order("created_at", { ascending: false }),
         supabase.from("categories").select("id, name, slug").order("sort_order"),
         supabase.from("health_concerns").select("id, name, is_active").order("sort_order"),
@@ -236,6 +241,10 @@ const AdminProducts = () => {
       benefits: p.benefits || "", category_id: p.category_id || "",
       image_url: p.image_url || "", gallery_urls: p.gallery_urls || [],
       seo_title: p.seo_title || "", seo_description: p.seo_description || "",
+      weight_grams: String(p.weight_grams ?? 200),
+      length_cm: String(p.length_cm ?? 20),
+      width_cm: String(p.width_cm ?? 10),
+      height_cm: String(p.height_cm ?? 15),
     });
     setDialogOpen(true);
 
@@ -263,6 +272,10 @@ const AdminProducts = () => {
         gallery_urls: fullProduct.gallery_urls || [],
         seo_title: fullProduct.seo_title || "",
         seo_description: fullProduct.seo_description || "",
+        weight_grams: String((fullProduct as any).weight_grams ?? 200),
+        length_cm: String((fullProduct as any).length_cm ?? 20),
+        width_cm: String((fullProduct as any).width_cm ?? 10),
+        height_cm: String((fullProduct as any).height_cm ?? 15),
       });
     }
     setSelectedConcernIds((phc || []).map((row: any) => row.concern_id));
@@ -310,6 +323,10 @@ const AdminProducts = () => {
       gallery_urls: form.gallery_urls || [],
       seo_title: form.seo_title?.trim() || null,
       seo_description: form.seo_description?.trim() || null,
+      weight_grams: Math.max(10, Math.round(Number(form.weight_grams) || 200)),
+      length_cm: Math.max(1, Number(form.length_cm) || 15),
+      width_cm: Math.max(1, Number(form.width_cm) || 12),
+      height_cm: Math.max(1, Number(form.height_cm) || 8),
     };
 
     let targetProductId = editId;
@@ -735,6 +752,30 @@ const AdminProducts = () => {
 
             <TabsContent value="inventory" className="space-y-4 mt-4">
               <div><Label>Stock Quantity</Label><Input type="number" value={form.stock_quantity} onChange={(e) => setForm({ ...form, stock_quantity: e.target.value })} /></div>
+              <div className="pt-2 border-t space-y-3">
+                <div>
+                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Shipping Dimensions &amp; Weight (Bigship / Ekart)</Label>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <Label>Weight (g)</Label>
+                    <Input type="number" min={10} value={form.weight_grams} onChange={(e) => setForm({ ...form, weight_grams: e.target.value })} placeholder="200" />
+                  </div>
+                  <div>
+                    <Label>Length (cm)</Label>
+                    <Input type="number" min={1} step="0.5" value={form.length_cm} onChange={(e) => setForm({ ...form, length_cm: e.target.value })} placeholder="20" />
+                  </div>
+                  <div>
+                    <Label>Width (cm)</Label>
+                    <Input type="number" min={1} step="0.5" value={form.width_cm} onChange={(e) => setForm({ ...form, width_cm: e.target.value })} placeholder="10" />
+                  </div>
+                  <div>
+                    <Label>Height (cm)</Label>
+                    <Input type="number" min={1} step="0.5" value={form.height_cm} onChange={(e) => setForm({ ...form, height_cm: e.target.value })} placeholder="15" />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">Used automatically when booking Bigship shipments so each order gets exact parcel dimensions and weight.</p>
+              </div>
               <div className="flex items-center gap-6">
                 <label className="flex items-center gap-2 text-sm"><Switch checked={form.is_active} onCheckedChange={(v) => setForm({ ...form, is_active: v })} /> Active (visible to customers)</label>
               </div>

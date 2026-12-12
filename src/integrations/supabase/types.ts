@@ -977,12 +977,14 @@ export type Database = {
           created_at: string
           description: string | null
           gallery_urls: string[] | null
+          height_cm: number
           how_to_use: string | null
           id: string
           image_url: string | null
           ingredients: string | null
           is_active: boolean | null
           is_featured: boolean | null
+          length_cm: number
           name: string
           original_price: number | null
           price: number
@@ -992,6 +994,8 @@ export type Database = {
           slug: string
           stock_quantity: number | null
           updated_at: string
+          weight_grams: number
+          width_cm: number
         }
         Insert: {
           badge?: string | null
@@ -1000,12 +1004,14 @@ export type Database = {
           created_at?: string
           description?: string | null
           gallery_urls?: string[] | null
+          height_cm?: number
           how_to_use?: string | null
           id?: string
           image_url?: string | null
           ingredients?: string | null
           is_active?: boolean | null
           is_featured?: boolean | null
+          length_cm?: number
           name: string
           original_price?: number | null
           price: number
@@ -1015,6 +1021,8 @@ export type Database = {
           slug: string
           stock_quantity?: number | null
           updated_at?: string
+          weight_grams?: number
+          width_cm?: number
         }
         Update: {
           badge?: string | null
@@ -1023,12 +1031,14 @@ export type Database = {
           created_at?: string
           description?: string | null
           gallery_urls?: string[] | null
+          height_cm?: number
           how_to_use?: string | null
           id?: string
           image_url?: string | null
           ingredients?: string | null
           is_active?: boolean | null
           is_featured?: boolean | null
+          length_cm?: number
           name?: string
           original_price?: number | null
           price?: number
@@ -1038,6 +1048,8 @@ export type Database = {
           slug?: string
           stock_quantity?: number | null
           updated_at?: string
+          weight_grams?: number
+          width_cm?: number
         }
         Relationships: [
           {
@@ -1511,12 +1523,14 @@ export type Database = {
           created_at: string
           description: string | null
           gallery_urls: string[] | null
+          height_cm: number
           how_to_use: string | null
           id: string
           image_url: string | null
           ingredients: string | null
           is_active: boolean | null
           is_featured: boolean | null
+          length_cm: number
           name: string
           original_price: number | null
           price: number
@@ -1526,6 +1540,8 @@ export type Database = {
           slug: string
           stock_quantity: number | null
           updated_at: string
+          weight_grams: number
+          width_cm: number
         }[]
         SetofOptions: {
           from: "*"
@@ -1543,12 +1559,14 @@ export type Database = {
           created_at: string
           description: string | null
           gallery_urls: string[] | null
+          height_cm: number
           how_to_use: string | null
           id: string
           image_url: string | null
           ingredients: string | null
           is_active: boolean | null
           is_featured: boolean | null
+          length_cm: number
           name: string
           original_price: number | null
           price: number
@@ -1558,6 +1576,8 @@ export type Database = {
           slug: string
           stock_quantity: number | null
           updated_at: string
+          weight_grams: number
+          width_cm: number
         }[]
         SetofOptions: {
           from: "*"
@@ -1575,12 +1595,14 @@ export type Database = {
           created_at: string
           description: string | null
           gallery_urls: string[] | null
+          height_cm: number
           how_to_use: string | null
           id: string
           image_url: string | null
           ingredients: string | null
           is_active: boolean | null
           is_featured: boolean | null
+          length_cm: number
           name: string
           original_price: number | null
           price: number
@@ -1590,6 +1612,8 @@ export type Database = {
           slug: string
           stock_quantity: number | null
           updated_at: string
+          weight_grams: number
+          width_cm: number
         }[]
         SetofOptions: {
           from: "*"

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   selectPreferredBigshipCourier,
   buildBigshipDomesticB2cPayload,
+  calculateOrderParcelDimensions,
   sanitizeIndianPhone10,
   formatBigshipUtcDate,
 } from "../../supabase/functions/_shared/bigship-client";
@@ -86,5 +87,65 @@ describe("Bigship Automated Order Booking & Ekart Selection", () => {
   it("normalizes Indian phone numbers and UTC date formatting safely", () => {
     expect(sanitizeIndianPhone10("+91 9876543210")).toBe("9876543210");
     expect(formatBigshipUtcDate("2026-12-12T05:04:03Z")).toBe("2026-12-12 05:04:03");
+  });
+
+  it("computes single-item and multi-item parcel dimensions and weight dynamically", () => {
+    const fallback = { weightKg: 0.25, lengthCm: 15, breadthCm: 12, heightCm: 8 };
+
+    // Single UVEDIQ Jumbo Phool Makhana 200g -> exact 20x10x25cm, 0.2kg
+    const makhana = calculateOrderParcelDimensions(
+      [{ quantity: 1, product: { weight_grams: 200, length_cm: 20, width_cm: 10, height_cm: 25 } }],
+      fallback
+    );
+    expect(makhana).toEqual({
+      weightKg: 0.2,
+      totalGrams: 200,
+      lengthCm: 20,
+      breadthCm: 10,
+      heightCm: 25,
+    });
+
+    // Single UVEDIQ Ashwagandha Capsules -> exact 5x5x10cm, 0.1kg minimum
+    const ashwa = calculateOrderParcelDimensions(
+      [{ quantity: 1, product: { weight_grams: 100, length_cm: 5, width_cm: 5, height_cm: 10 } }],
+      fallback
+    );
+    expect(ashwa).toEqual({
+      weightKg: 0.1,
+      totalGrams: 100,
+      lengthCm: 5,
+      breadthCm: 5,
+      heightCm: 10,
+    });
+
+    // 2x Moringa 200g (22x5x15cm each) -> 22x10x15cm, 0.4kg
+    const moringa2 = calculateOrderParcelDimensions(
+      [{ quantity: 2, product: { weight_grams: 200, length_cm: 22, width_cm: 5, height_cm: 15 } }],
+      fallback
+    );
+    expect(moringa2).toEqual({
+      weightKg: 0.4,
+      totalGrams: 400,
+      lengthCm: 22,
+      breadthCm: 10,
+      heightCm: 15,
+    });
+
+    // Trio Pack (Ashwagandha + Moringa + Wheatgrass) -> 22x15x15cm, 0.5kg
+    const trio = calculateOrderParcelDimensions(
+      [
+        { quantity: 1, product: { weight_grams: 100, length_cm: 5, width_cm: 5, height_cm: 10 } },
+        { quantity: 1, product: { weight_grams: 200, length_cm: 22, width_cm: 5, height_cm: 15 } },
+        { quantity: 1, product: { weight_grams: 200, length_cm: 22, width_cm: 5, height_cm: 15 } },
+      ],
+      fallback
+    );
+    expect(trio).toEqual({
+      weightKg: 0.5,
+      totalGrams: 500,
+      lengthCm: 22,
+      breadthCm: 15,
+      heightCm: 15,
+    });
   });
 });
