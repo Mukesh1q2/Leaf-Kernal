@@ -10,18 +10,24 @@ import NotificationBell from "@/components/NotificationBell";
 import { useLoyaltyBalance } from "@/lib/loyalty";
 import uvediqLogo from "@/assets/uvediq-logo.png";
 import StorefrontPromoStrip from "@/components/StorefrontPromoStrip";
+import { hasAnyCmsRole } from "@/lib/cmsRoles";
+import {
+  buildHeaderNavigation,
+  fetchStorefrontNavigation,
+  type NavigationItemRecord,
+} from "@/lib/navigation";
 
 const Header = () => {
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [hasCmsAccess, setHasCmsAccess] = useState(false);
   const [categories, setCategories] = useState<{ slug: string; name: string }[]>([]);
+  const [cmsNavItems, setCmsNavItems] = useState<NavigationItemRecord[]>([]);
   const { user } = useAuth();
   const { itemCount } = useCart();
   const { itemCount: wishlistCount } = useWishlist();
   const { balance: loyaltyBalance } = useLoyaltyBalance();
 
-  // Cmd+K shortcut
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
@@ -33,34 +39,67 @@ const Header = () => {
     return () => document.removeEventListener("keydown", down);
   }, []);
 
-  // Check admin role
   useEffect(() => {
-    if (!user?.id) { setIsAdmin(false); return; }
-    supabase.rpc("has_role", { _user_id: user.id, _role: "admin" }).then(({ data }) => setIsAdmin(!!data));
+    if (!user?.id) {
+      setHasCmsAccess(false);
+      return;
+    }
+    let active = true;
+    supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", user.id)
+      .then(({ data }) => {
+        if (!active) return;
+        const roles = (data || []).map((r: any) => r.role);
+        setHasCmsAccess(hasAnyCmsRole(roles));
+      });
+    return () => {
+      active = false;
+    };
   }, [user?.id]);
 
-  // Load dynamic nav data respecting sort_order
   useEffect(() => {
-    supabase.from("categories").select("slug,name").eq("is_active", true).order("sort_order").then(({ data }) => setCategories(data || []));
+    let active = true;
+    Promise.all([
+      supabase.from("categories").select("slug,name").eq("is_active", true).order("sort_order"),
+      fetchStorefrontNavigation(),
+    ]).then(([catRes, navRows]) => {
+      if (!active) return;
+      setCategories(catRes.data || []);
+      setCmsNavItems(navRows);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const navLinks = [
-    { label: "Home", href: "/" },
-    {
-      label: "Shop",
-      href: "/shop",
-      children: [
-        { label: "All Products", href: "/shop" },
-        ...categories.map((c) => ({ label: c.name, href: `/shop?category=${c.slug}` })),
-      ],
-    },
-    { label: "Combos & Bundles", href: "/bundles" },
-    { label: "About", href: "/about" },
-    { label: "Quiz", href: "/quiz" },
-    { label: "Blog", href: "/blog" },
-    { label: "FAQ", href: "/faq" },
-    { label: "Contact", href: "/contact" },
-  ];
+  const navLinks = buildHeaderNavigation(cmsNavItems, categories);
+
+  const renderLinkItem = (
+    item: { label: string; href: string; isExternal?: boolean; openInNewTab?: boolean },
+    className: string,
+    onClick?: () => void
+  ) => {
+    if (item.isExternal || /^https?:\/\//i.test(item.href)) {
+      return (
+        <a
+          href={item.href}
+          target={item.openInNewTab ? "_blank" : undefined}
+          rel={item.openInNewTab ? "noopener noreferrer" : undefined}
+          onClick={onClick}
+          className={className}
+        >
+          {item.label}
+        </a>
+      );
+    }
+    return (
+      <Link to={item.href} onClick={onClick} className={className}>
+        {item.label}
+      </Link>
+    );
+  };
 
   return (
     <>
@@ -79,9 +118,9 @@ const Header = () => {
           <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1">
             {navLinks.map((link) => (
               <div
-                key={link.label}
+                key={link.id}
                 className="relative group flex items-center"
-                onMouseEnter={() => link.children && setOpenDropdown(link.label)}
+                onMouseEnter={() => link.children && setOpenDropdown(link.id)}
                 onMouseLeave={() => setOpenDropdown(null)}
                 onBlur={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -92,35 +131,32 @@ const Header = () => {
                   if (e.key === "Escape") setOpenDropdown(null);
                 }}
               >
-                <Link
-                  to={link.href}
-                  className="px-2.5 py-2 text-sm font-medium text-foreground hover:text-secondary transition-colors flex items-center gap-1"
-                >
-                  {link.label}
-                </Link>
+                {renderLinkItem(
+                  link,
+                  "px-2.5 py-2 text-sm font-medium text-foreground hover:text-secondary transition-colors flex items-center gap-1"
+                )}
                 {link.children && (
                   <button
                     type="button"
                     aria-label={`Toggle ${link.label} submenu`}
-                    aria-expanded={openDropdown === link.label}
+                    aria-expanded={openDropdown === link.id}
                     aria-haspopup="true"
-                    onClick={() => setOpenDropdown((cur) => (cur === link.label ? null : link.label))}
+                    onClick={() => setOpenDropdown((cur) => (cur === link.id ? null : link.id))}
                     className="p-1 text-foreground/70 hover:text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
                   >
                     <ChevronDown size={14} />
                   </button>
                 )}
-                {link.children && openDropdown === link.label && (
+                {link.children && openDropdown === link.id && (
                   <div className="absolute top-full left-0 bg-background border border-border rounded-lg shadow-lg py-2 min-w-[200px] animate-fade-in-up z-50">
                     {link.children.map((child) => (
-                      <Link
-                        key={child.label}
-                        to={child.href}
-                        onClick={() => setOpenDropdown(null)}
-                        className="block px-4 py-2 text-sm text-foreground hover:bg-muted hover:text-secondary transition-colors"
-                      >
-                        {child.label}
-                      </Link>
+                      <div key={child.id}>
+                        {renderLinkItem(
+                          child,
+                          "block px-4 py-2 text-sm text-foreground hover:bg-muted hover:text-secondary transition-colors",
+                          () => setOpenDropdown(null)
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}
@@ -139,32 +175,58 @@ const Header = () => {
             </button>
             <div className="hidden lg:block"><NotificationBell /></div>
             {user && loyaltyBalance > 0 && (
-              <Link to="/loyalty" className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-secondary/10 hover:bg-secondary/20 transition-colors text-xs font-semibold text-secondary" title="Loyalty points">
+              <Link
+                to="/loyalty"
+                className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-secondary/10 hover:bg-secondary/20 transition-colors text-xs font-semibold text-secondary"
+                title="Loyalty points"
+              >
                 <Sparkles size={12} />
                 {loyaltyBalance}
               </Link>
             )}
-            {isAdmin && (
-              <Link to="/admin" className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-secondary transition-colors hover:text-primary lg:flex" aria-label="Admin" title="Admin Dashboard">
+            {hasCmsAccess && (
+              <Link
+                to="/admin"
+                className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-secondary transition-colors hover:text-primary lg:flex"
+                aria-label="Admin"
+                title="Admin Dashboard"
+              >
                 <Shield size={20} />
               </Link>
             )}
-            <Link to="/wishlist" className="relative hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex" aria-label="Wishlist">
+            <Link
+              to="/wishlist"
+              className="relative hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex"
+              aria-label="Wishlist"
+            >
               <Heart size={20} />
               {wishlistCount > 0 && (
-                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{wishlistCount}</span>
+                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                  {wishlistCount}
+                </span>
               )}
             </Link>
-            <Link to={user ? "/account" : "/auth"} className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex" aria-label="Account"><User size={20} /></Link>
-            <Link to="/cart" className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted hover:text-secondary" aria-label={`Cart${itemCount ? `, ${itemCount} items` : ""}`}>
+            <Link
+              to={user ? "/account" : "/auth"}
+              className="hidden min-w-[44px] min-h-[44px] items-center justify-center text-foreground transition-colors hover:text-secondary lg:flex"
+              aria-label="Account"
+            >
+              <User size={20} />
+            </Link>
+            <Link
+              to="/cart"
+              className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-foreground transition-colors hover:bg-muted hover:text-secondary"
+              aria-label={`Cart${itemCount ? `, ${itemCount} items` : ""}`}
+            >
               <ShoppingBag size={20} />
               {itemCount > 0 && (
-                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{itemCount}</span>
+                <span className="absolute top-1 right-1 bg-secondary text-secondary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                  {itemCount}
+                </span>
               )}
             </Link>
           </div>
         </div>
-
       </header>
       <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
     </>

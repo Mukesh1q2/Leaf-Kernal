@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 import {
   Sparkles,
@@ -44,10 +44,13 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   AnnouncementBarConfig,
+  AnnouncementDisplayMode,
   CouponOption,
   CouponLinkMode,
   AnnouncementStatus,
   fetchAllAnnouncementsForCms,
+  fetchAnnouncementDisplaySettings,
+  saveAnnouncementDisplaySettings,
   saveAnnouncementInCms,
   deleteAnnouncementInCms,
   fetchPublicCouponsForCms,
@@ -78,23 +81,41 @@ export const AdminAnnouncements = () => {
 
   // Active form state
   const [form, setForm] = useState<AnnouncementBarConfig>({ ...DEFAULT_ANNOUNCEMENT_BAR });
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [displayMode, setDisplayMode] = useState<AnnouncementDisplayMode>("rotate");
+  const [rotationSeconds, setRotationSeconds] = useState<number>(6);
+  const [savingDisplayMode, setSavingDisplayMode] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const editorCardRef = useRef<HTMLDivElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const { toast } = useToast();
 
-  const loadData = async () => {
+  const loadData = async (preferredId?: string | null) => {
     setLoading(true);
     try {
-      const [annList, couponList] = await Promise.all([
+      const [annList, couponList, dispSettings] = await Promise.all([
         fetchAllAnnouncementsForCms(),
         fetchPublicCouponsForCms(),
+        fetchAnnouncementDisplaySettings(),
       ]);
       setAnnouncements(annList);
       setPublicCoupons(couponList);
+      setDisplayMode(dispSettings.displayMode);
+      setRotationSeconds(dispSettings.rotationSeconds);
 
       if (annList.length > 0) {
-        setForm(annList[0]);
-        setEditingId(annList[0].id);
+        const target =
+          (preferredId && annList.find((a) => a.id === preferredId)) ||
+          (editingId && annList.find((a) => a.id === editingId)) ||
+          annList[0];
+        setForm(target);
+        setEditingId(target.id);
+        setIsCreatingNew(false);
+      } else {
+        setForm({ ...DEFAULT_ANNOUNCEMENT_BAR, id: "" });
+        setEditingId(null);
+        setIsCreatingNew(true);
       }
     } catch (err: any) {
       toast({
@@ -206,6 +227,7 @@ export const AdminAnnouncements = () => {
       return;
     }
 
+    const savedId = res.data?.id || toSave.id;
     toast({
       title: toSave.status === "published" ? "Announcement Published!" : "Saved as Draft",
       description:
@@ -214,38 +236,54 @@ export const AdminAnnouncements = () => {
           : "Draft saved. This announcement will not be shown on the storefront.",
     });
 
+    setIsCreatingNew(false);
+    if (savedId) setEditingId(savedId);
     setForm(res.data || toSave);
-    loadData();
+    await loadData(savedId);
+  };
+
+  const handleSaveDisplaySettings = async () => {
+    setSavingDisplayMode(true);
+    const res = await saveAnnouncementDisplaySettings(displayMode, rotationSeconds);
+    setSavingDisplayMode(false);
+    if (!res.success) {
+      toast({ title: "Failed to save display settings", description: res.error, variant: "destructive" });
+      return;
+    }
+    toast({ title: "Multi-announcement bar settings updated" });
   };
 
   const handleNewAnnouncement = () => {
     const newConfig: AnnouncementBarConfig = {
       ...DEFAULT_ANNOUNCEMENT_BAR,
-      id: `announcement-${Date.now()}`,
+      id: "",
       name: `Promotion ${announcements.length + 1}`,
-      priority: announcements.length * 10,
+      status: "draft",
+      priority: 10,
+      sort_order: (announcements.length + 1) * 10,
     };
-    setEditingId(newConfig.id);
+    setIsCreatingNew(true);
+    setEditingId(null);
     setForm(newConfig);
     setScheduleError(null);
+    toast({
+      title: "Creating new announcement draft",
+      description: "Edit the fields below and click Save as Draft or Publish.",
+    });
+    window.setTimeout(() => {
+      editorCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      nameInputRef.current?.focus();
+    }, 60);
   };
 
   const handleSelectAnnouncement = (item: AnnouncementBarConfig) => {
+    setIsCreatingNew(false);
     setEditingId(item.id);
     setForm(item);
     setScheduleError(null);
   };
 
   const handleDelete = (id: string) => {
-    if (announcements.length <= 1) {
-      toast({
-        title: "Cannot Delete",
-        description: "You must have at least one announcement configuration. You can disable it instead.",
-        variant: "destructive",
-      });
-      return;
-    }
-
     setDeleteTargetId(id);
   };
 
@@ -253,9 +291,13 @@ export const AdminAnnouncements = () => {
     if (!deleteTargetId) return;
     setIsDeleting(true);
     try {
-      await deleteAnnouncementInCms(deleteTargetId);
+      const res = await deleteAnnouncementInCms(deleteTargetId);
+      if (!res.success) {
+        throw new Error(res.error || "Failed to delete announcement");
+      }
       toast({ title: "Announcement deleted" });
-      loadData();
+      if (editingId === deleteTargetId) setEditingId(null);
+      await loadData();
     } catch (err: any) {
       toast({
         title: "Delete Failed",
@@ -327,20 +369,53 @@ export const AdminAnnouncements = () => {
         </div>
       </div>
 
-      {/* Announcements Selector / List */}
-      {announcements.length > 1 && (
-        <Card className="border-muted bg-muted/20">
-          <CardHeader className="py-3 px-4">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                <Layers className="h-3.5 w-3.5" /> Configured Announcements ({announcements.length})
+      {/* Storefront Multi-Announcement Behavior & Configured List */}
+      <Card className="border-muted bg-muted/20">
+        <CardHeader className="py-3 px-4 border-b border-border/60">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-primary" />
+              <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Configured Announcements ({announcements.length})
               </CardTitle>
-              <span className="text-[11px] text-muted-foreground">
-                Higher priority runs first when schedules overlap
-              </span>
             </div>
-          </CardHeader>
-          <CardContent className="p-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Label htmlFor="display-mode-select" className="text-xs text-muted-foreground">Storefront Mode:</Label>
+              <Select value={displayMode} onValueChange={(v: AnnouncementDisplayMode) => setDisplayMode(v)}>
+                <SelectTrigger id="display-mode-select" className="h-7 w-40 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="rotate">Rotate All Active</SelectItem>
+                  <SelectItem value="single">Top Priority Only</SelectItem>
+                </SelectContent>
+              </Select>
+              {displayMode === "rotate" && (
+                <div className="flex items-center gap-1">
+                  <Input
+                    type="number"
+                    min={3}
+                    max={30}
+                    value={rotationSeconds}
+                    onChange={(e) => setRotationSeconds(Math.min(30, Math.max(3, parseInt(e.target.value, 10) || 6)))}
+                    className="h-7 w-16 text-xs font-mono"
+                    aria-label="Rotation interval seconds"
+                  />
+                  <span className="text-[11px] text-muted-foreground">sec</span>
+                </div>
+              )}
+              <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={handleSaveDisplaySettings} disabled={savingDisplayMode}>
+                {savingDisplayMode ? "Saving..." : "Apply Mode"}
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0 overflow-x-auto">
+          {announcements.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">
+              No announcement bars saved yet. Use the form below to create and publish your first announcement.
+            </div>
+          ) : (
             <Table>
               <TableHeader>
                 <TableRow className="text-xs">
@@ -361,7 +436,7 @@ export const AdminAnnouncements = () => {
                   return (
                     <TableRow
                       key={item.id}
-                      className={editingId === item.id ? "bg-muted/50 font-medium" : ""}
+                      className={!isCreatingNew && editingId === item.id ? "bg-muted/50 font-medium" : ""}
                     >
                       <TableCell className="text-xs py-2.5">
                         <span className="cursor-pointer hover:underline" onClick={() => handleSelectAnnouncement(item)}>
@@ -416,8 +491,22 @@ export const AdminAnnouncements = () => {
                 })}
               </TableBody>
             </Table>
-          </CardContent>
-        </Card>
+          )}
+        </CardContent>
+      </Card>
+
+      {isCreatingNew && (
+        <div ref={editorCardRef} className="p-3.5 rounded-lg border border-secondary/40 bg-secondary/10 flex items-center justify-between gap-3">
+          <div className="text-xs">
+            <strong className="text-foreground">Creating New Announcement Draft</strong>
+            <span className="text-muted-foreground ml-2">Edit the details below and click Publish or Save as Draft to create it.</span>
+          </div>
+          {announcements.length > 0 && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => handleSelectAnnouncement(announcements[0])}>
+              Cancel New
+            </Button>
+          )}
+        </div>
       )}
 
       {/* LIVE PREVIEW CONTAINER */}
@@ -565,6 +654,7 @@ export const AdminAnnouncements = () => {
             <div>
               <Label htmlFor="announcement-name">Configuration Label</Label>
               <Input
+                ref={nameInputRef}
                 id="announcement-name"
                 value={form.name}
                 onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
@@ -646,18 +736,49 @@ export const AdminAnnouncements = () => {
               </p>
             </div>
 
-            <div>
-              <Label htmlFor="priority-input">Display Priority</Label>
-              <Input
-                id="priority-input"
-                type="number"
-                value={form.priority}
-                onChange={(e) => setForm((p) => ({ ...p, priority: parseInt(e.target.value, 10) || 0 }))}
-                className="mt-1 font-mono w-32"
-              />
-              <p className="text-[11px] text-muted-foreground mt-1">
-                If multiple scheduled announcements are published simultaneously, the one with the highest priority is shown.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="priority-input">Display Priority</Label>
+                <Input
+                  id="priority-input"
+                  type="number"
+                  value={form.priority}
+                  onChange={(e) => setForm((p) => ({ ...p, priority: parseInt(e.target.value, 10) || 0 }))}
+                  className="mt-1 font-mono"
+                />
+              </div>
+              <div>
+                <Label htmlFor="sort-order-input">Rotation Order</Label>
+                <Input
+                  id="sort-order-input"
+                  type="number"
+                  value={form.sort_order ?? 0}
+                  onChange={(e) => setForm((p) => ({ ...p, sort_order: parseInt(e.target.value, 10) || 0 }))}
+                  className="mt-1 font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="link-url-input">Optional CTA Link URL</Label>
+                <Input
+                  id="link-url-input"
+                  value={form.link_url || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, link_url: e.target.value }))}
+                  placeholder="/shop or /bundles"
+                  className="mt-1 text-xs"
+                />
+              </div>
+              <div>
+                <Label htmlFor="link-label-input">Optional Link Label</Label>
+                <Input
+                  id="link-label-input"
+                  value={form.link_label || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, link_label: e.target.value }))}
+                  placeholder="Shop Now"
+                  className="mt-1 text-xs"
+                />
+              </div>
             </div>
           </CardContent>
         </Card>

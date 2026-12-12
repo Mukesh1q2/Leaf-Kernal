@@ -7,9 +7,10 @@ import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const Newsletter = () => {
+const Newsletter = ({ variant = "section" }: { variant?: "section" | "compact" }) => {
   const { settings } = useStoreSettings();
   const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState(""); // honeypot
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -26,29 +27,28 @@ const Newsletter = () => {
     }
     setError(null);
     setSubmitting(true);
-    try {
-      const { error: insertError } = await supabase
-        .from("newsletter_subscribers" as any)
-        .insert({
-          email: value,
-          source: "website_footer",
-        });
 
-      if (insertError) {
-        // Postgres unique violation code 23505 or duplicate key
-        if (
-          insertError.code === "23505" ||
-          insertError.message?.toLowerCase().includes("duplicate") ||
-          insertError.message?.toLowerCase().includes("unique")
-        ) {
-          toast.info("You're already subscribed to our newsletter! 🌿");
-          setEmail("");
-          return;
-        }
-        throw insertError;
+    try {
+      const { data, error: invokeErr } = await supabase.functions.invoke("newsletter-action", {
+        body: {
+          action: "subscribe",
+          email: value,
+          website,
+          source: variant === "compact" ? "website_footer" : "homepage_newsletter",
+        },
+      });
+
+      if (invokeErr || !data?.ok) {
+        throw new Error(data?.error || invokeErr?.message || "Subscription failed.");
       }
 
-      toast.success(`You're subscribed! Welcome to the ${settings.store_name} family 🌿`);
+      if (data.alreadySubscribed) {
+        toast.info("You're already subscribed to our newsletter! 🌿");
+      } else if (data.emailSent) {
+        toast.success(`You're subscribed! Check your inbox for a welcome note from ${settings.store_name} 🌿`);
+      } else {
+        toast.success(`You're subscribed to the ${settings.store_name} newsletter! 🌿`);
+      }
       setEmail("");
     } catch (err: any) {
       toast.error(err?.message || "Subscription failed. Please try again.");
@@ -56,6 +56,49 @@ const Newsletter = () => {
       setSubmitting(false);
     }
   };
+
+  if (variant === "compact") {
+    return (
+      <form onSubmit={handleSubmit} noValidate className="space-y-2">
+        <label htmlFor="footer-newsletter-email" className="block text-xs font-medium text-primary-foreground/90">
+          Subscribe for wellness guides &amp; launches
+        </label>
+        <div className="sr-only" aria-hidden="true">
+          <input
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+          />
+        </div>
+        <div className="flex gap-2">
+          <input
+            id="footer-newsletter-email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            placeholder="Your email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError(null);
+            }}
+            aria-invalid={!!error}
+            className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg bg-primary-foreground/10 border border-primary-foreground/20 text-primary-foreground placeholder:text-primary-foreground/60 focus:outline-none focus:ring-2 focus:ring-secondary"
+          />
+          <button
+            type="submit"
+            disabled={submitting}
+            className="px-3 py-2 rounded-lg bg-secondary text-secondary-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-60 shrink-0"
+          >
+            {submitting ? <Loader2 size={14} className="animate-spin" /> : "Join"}
+          </button>
+        </div>
+        {error && <p className="text-[11px] text-amber-200">{error}</p>}
+      </form>
+    );
+  }
 
   return (
     <section className="py-16 md:py-24">
@@ -79,9 +122,24 @@ const Newsletter = () => {
             noValidate
             className="flex flex-col sm:flex-row gap-3 max-w-md mx-auto"
           >
-            <div className="flex-1 text-left">
+            <div className="sr-only" aria-hidden="true">
               <input
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+              />
+            </div>
+            <div className="flex-1 text-left">
+              <label htmlFor="newsletter-email-input" className="sr-only">
+                Email address for newsletter
+              </label>
+              <input
+                id="newsletter-email-input"
+                name="email"
                 type="email"
+                autoComplete="email"
                 placeholder="Enter your email"
                 value={email}
                 onChange={(e) => {
@@ -89,9 +147,16 @@ const Newsletter = () => {
                   if (error) setError(null);
                 }}
                 aria-invalid={!!error}
-                className={`w-full px-4 py-3 rounded-lg border bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 ${error ? "border-destructive focus:ring-destructive/40" : "border-border focus:ring-secondary/50"}`}
+                aria-describedby={error ? "newsletter-email-error" : undefined}
+                className={`w-full px-4 py-3 rounded-lg border bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 ${
+                  error ? "border-destructive focus:ring-destructive/40" : "border-border focus:ring-secondary/50"
+                }`}
               />
-              {error && <p className="text-xs text-destructive mt-1.5">{error}</p>}
+              {error && (
+                <p id="newsletter-email-error" className="text-xs text-destructive mt-1.5">
+                  {error}
+                </p>
+              )}
             </div>
             <button
               type="submit"
@@ -109,7 +174,7 @@ const Newsletter = () => {
               )}
             </button>
           </form>
-          <p className="text-xs text-muted-foreground mt-3">No spam, unsubscribe anytime. 🌿</p>
+          <p className="text-xs text-muted-foreground mt-3">No spam, unsubscribe anytime with one click. 🌿</p>
         </motion.div>
       </div>
     </section>

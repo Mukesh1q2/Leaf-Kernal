@@ -20,6 +20,12 @@ import { useCart } from "@/contexts/CartContext";
 import { supabase } from "@/integrations/supabase/client";
 import { hasAnyCmsRole } from "@/lib/cmsRoles";
 import {
+  DEFAULT_MOBILE_DRAWER_NAV,
+  fetchStorefrontNavigation,
+  isValidNavigationUrl,
+  type NavigationItemRecord,
+} from "@/lib/navigation";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -35,24 +41,32 @@ const MobileBottomNav = () => {
   const { itemCount } = useCart();
   const [moreOpen, setMoreOpen] = useState(false);
   const [categories, setCategories] = useState<MenuLink[]>([]);
+  const [cmsDrawerLinks, setCmsDrawerLinks] = useState<NavigationItemRecord[]>([]);
   const [userRoles, setUserRoles] = useState<string[]>([]);
 
   useEffect(() => {
     let active = true;
-    void supabase
-      .from("categories")
-      .select("name,slug,sort_order")
-      .eq("is_active", true)
-      .order("sort_order")
-      .limit(12)
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
-          console.warn("Could not load mobile navigation categories:", error.message);
-          return;
-        }
-        if (data) setCategories(data);
-      });
+    Promise.all([
+      supabase
+        .from("categories")
+        .select("name,slug,sort_order")
+        .eq("is_active", true)
+        .order("sort_order")
+        .limit(12),
+      fetchStorefrontNavigation(),
+    ]).then(([catRes, navRows]) => {
+      if (!active) return;
+      if (catRes.error) {
+        console.warn("Could not load mobile navigation categories:", catRes.error.message);
+      } else if (catRes.data) {
+        setCategories(catRes.data);
+      }
+      setCmsDrawerLinks(
+        navRows
+          .filter((n) => n.location === "mobile_drawer" && n.is_active && isValidNavigationUrl(n.url))
+          .sort((a, b) => a.sort_order - b.sort_order)
+      );
+    });
 
     return () => {
       active = false;
@@ -88,16 +102,25 @@ const MobileBottomNav = () => {
   const cmsStaff = hasAnyCmsRole(userRoles);
   const categoryLinks = categories.filter((category) => category.slug !== "bundles");
 
-  const menuLinks = [
-    { label: "My account", href: accountLink, Icon: UserRound },
-    { label: "Wishlist", href: "/wishlist", Icon: Heart },
-    { label: "Track an order", href: "/track", Icon: PackageCheck },
-    { label: "Wellness quiz", href: "/quiz", Icon: Sparkles },
-    { label: "About us", href: "/about", Icon: Leaf },
-    { label: "Journal", href: "/blog", Icon: BookOpen },
-    { label: "FAQs", href: "/faq", Icon: CircleHelp },
-    { label: "Contact", href: "/contact", Icon: MessageCircle },
-  ];
+  const activeDrawer = cmsDrawerLinks.length > 0 ? cmsDrawerLinks : DEFAULT_MOBILE_DRAWER_NAV;
+  const iconForUrl = (url: string) => {
+    if (url.includes("account") || url === "/auth") return UserRound;
+    if (url.includes("wishlist")) return Heart;
+    if (url.includes("track")) return PackageCheck;
+    if (url.includes("quiz")) return Sparkles;
+    if (url.includes("blog")) return BookOpen;
+    if (url.includes("faq")) return CircleHelp;
+    if (url.includes("contact")) return MessageCircle;
+    return Leaf;
+  };
+  const menuLinks = activeDrawer.map((item) => ({
+    id: item.id,
+    label: item.label,
+    href: item.url === "/account" && !user ? "/auth" : item.url,
+    isExternal: item.is_external || /^https?:\/\//i.test(item.url),
+    openInNewTab: item.open_in_new_tab,
+    Icon: iconForUrl(item.url),
+  }));
 
   const closeMenu = () => setMoreOpen(false);
 
@@ -156,11 +179,26 @@ const MobileBottomNav = () => {
             </section>
 
             <section className="grid grid-cols-2 gap-x-4 gap-y-1 py-4">
-              {menuLinks.map(({ label, href, Icon }) => (
-                <Link key={href} to={href} onClick={closeMenu} className="flex min-h-12 items-center gap-2.5 text-sm text-foreground">
-                  <Icon size={17} className="text-secondary" />{label}
-                </Link>
-              ))}
+              {menuLinks.map(({ id, label, href, isExternal, openInNewTab, Icon }) =>
+                isExternal ? (
+                  <a
+                    key={id}
+                    href={href}
+                    target={openInNewTab ? "_blank" : undefined}
+                    rel={openInNewTab ? "noopener noreferrer" : undefined}
+                    onClick={closeMenu}
+                    className="flex min-h-12 items-center gap-2.5 text-sm text-foreground"
+                  >
+                    <Icon size={17} className="text-secondary" />
+                    {label}
+                  </a>
+                ) : (
+                  <Link key={id} to={href} onClick={closeMenu} className="flex min-h-12 items-center gap-2.5 text-sm text-foreground">
+                    <Icon size={17} className="text-secondary" />
+                    {label}
+                  </Link>
+                )
+              )}
               {cmsStaff && <Link to="/admin" onClick={closeMenu} className="col-span-2 flex min-h-12 items-center gap-2.5 text-sm text-foreground"><LayoutGrid size={17} className="text-secondary" />Admin dashboard</Link>}
             </section>
           </div>

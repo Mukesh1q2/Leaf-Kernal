@@ -15,8 +15,11 @@ export interface AnnouncementBarConfig {
   is_enabled: boolean;
   status: AnnouncementStatus;
   priority: number;
+  sort_order?: number;
   free_shipping_threshold: number;
   announcement_copy: string;
+  link_url?: string | null;
+  link_label?: string | null;
   coupon_link_mode: CouponLinkMode;
   selected_coupon_id?: string | null;
   selected_coupon_code?: string | null;
@@ -32,6 +35,8 @@ export interface ActiveStorefrontAnnouncement {
   name: string;
   announcement_copy: string;
   free_shipping_threshold: number;
+  link_url?: string | null;
+  link_label?: string | null;
   coupon: {
     id: string;
     code: string;
@@ -41,6 +46,14 @@ export interface ActiveStorefrontAnnouncement {
     display_message?: string | null;
     terms?: string | null;
   } | null;
+}
+
+export type AnnouncementDisplayMode = "rotate" | "single";
+
+export interface AnnouncementStripPayload {
+  announcements: ActiveStorefrontAnnouncement[];
+  displayMode: AnnouncementDisplayMode;
+  rotationSeconds: number;
 }
 
 export interface CouponOption {
@@ -254,33 +267,24 @@ export function formatCouponCallout(
     .trim();
 }
 
-/**
- * Core resolver for determining the active storefront announcement and linked coupon.
- */
-export function getActiveAnnouncement(
-  announcements: AnnouncementBarConfig[],
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function sanitizeAnnouncementLink(rawUrl?: string | null): string | null {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
+    return null;
+  }
+  if (trimmed.startsWith("/")) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
+function resolveAnnouncementCouponAndCopy(
+  selectedAnnouncement: AnnouncementBarConfig,
   publicCoupons: StorefrontCoupon[],
-  now: Date = new Date()
-): ActiveStorefrontAnnouncement | null {
-  if (!announcements || announcements.length === 0) return null;
-
-  // Filter to enabled, published, and currently scheduled announcements
-  const activeList = announcements.filter((a) => isAnnouncementScheduledAndActive(a, now));
-  if (activeList.length === 0) return null;
-
-  // Sort by priority descending (higher priority first), then by updated_at descending
-  activeList.sort((a, b) => {
-    if (b.priority !== a.priority) {
-      return b.priority - a.priority;
-    }
-    const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
-    const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
-    return bTime - aTime;
-  });
-
-  const selectedAnnouncement = activeList[0];
-
-  // Resolve coupon
+  now: Date
+): ActiveStorefrontAnnouncement {
   let linkedCoupon: StorefrontCoupon | null = null;
 
   if (selectedAnnouncement.coupon_link_mode === "manual") {
@@ -303,7 +307,6 @@ export function getActiveAnnouncement(
     linkedCoupon = selectBestAutomaticCoupon(publicCoupons, now);
   }
 
-  // Format announcement copy
   const interpolatedCopy = formatAnnouncementText(selectedAnnouncement.announcement_copy, {
     threshold: selectedAnnouncement.free_shipping_threshold,
   });
@@ -334,16 +337,63 @@ export function getActiveAnnouncement(
     name: selectedAnnouncement.name,
     announcement_copy: interpolatedCopy,
     free_shipping_threshold: selectedAnnouncement.free_shipping_threshold,
+    link_url: sanitizeAnnouncementLink(selectedAnnouncement.link_url),
+    link_label: (selectedAnnouncement.link_label || "").trim() || null,
     coupon: couponPayload,
   };
+}
+
+/**
+ * Resolves ALL currently active, published, scheduled announcements ordered by
+ * priority DESC, sort_order ASC, updated_at DESC.
+ */
+export function getActiveAnnouncements(
+  announcements: AnnouncementBarConfig[],
+  publicCoupons: StorefrontCoupon[],
+  now: Date = new Date()
+): ActiveStorefrontAnnouncement[] {
+  if (!announcements || announcements.length === 0) return [];
+
+  const activeList = announcements.filter((a) => isAnnouncementScheduledAndActive(a, now));
+  if (activeList.length === 0) return [];
+
+  activeList.sort((a, b) => {
+    if ((b.priority ?? 0) !== (a.priority ?? 0)) {
+      return (b.priority ?? 0) - (a.priority ?? 0);
+    }
+    if ((a.sort_order ?? 0) !== (b.sort_order ?? 0)) {
+      return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+    }
+    const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+    const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+    return bTime - aTime;
+  });
+
+  return activeList.map((item) => resolveAnnouncementCouponAndCopy(item, publicCoupons, now));
+}
+
+/**
+ * Core resolver for determining the highest-priority active storefront announcement.
+ */
+export function getActiveAnnouncement(
+  announcements: AnnouncementBarConfig[],
+  publicCoupons: StorefrontCoupon[],
+  now: Date = new Date()
+): ActiveStorefrontAnnouncement | null {
+  const active = getActiveAnnouncements(announcements, publicCoupons, now);
+  return active.length > 0 ? active[0] : null;
 }
 
 // ---------------------------------------------------------------------------
 // Supabase Data Access with Seamless Site Settings Fallback
 // ---------------------------------------------------------------------------
 
+import { clearStoreSettingsCache } from "@/hooks/useStoreSettings";
+
 const SITE_SETTINGS_KEY = "announcement_bars";
 const SHIPPING_KEY = "free_shipping_threshold";
+const DISPLAY_MODE_KEY = "announcement_display_mode";
+const ROTATION_SECONDS_KEY = "announcement_rotation_seconds";
 
 /**
  * Fetch free shipping threshold from site_settings or fallback to 999
@@ -366,53 +416,132 @@ export async function fetchFreeShippingThreshold(): Promise<number> {
   return 999;
 }
 
+export async function fetchAnnouncementDisplaySettings(): Promise<{
+  displayMode: AnnouncementDisplayMode;
+  rotationSeconds: number;
+}> {
+  try {
+    const { data } = await supabase
+      .from("site_settings")
+      .select("key, value")
+      .in("key", [DISPLAY_MODE_KEY, ROTATION_SECONDS_KEY]);
+
+    const map = Object.fromEntries((data || []).map((r: any) => [r.key, r.value]));
+    const displayMode: AnnouncementDisplayMode =
+      map[DISPLAY_MODE_KEY] === "single" ? "single" : "rotate";
+    const parsedSec = parseInt(map[ROTATION_SECONDS_KEY] || "6", 10);
+    const rotationSeconds = Number.isFinite(parsedSec) ? Math.min(30, Math.max(3, parsedSec)) : 6;
+    return { displayMode, rotationSeconds };
+  } catch {
+    return { displayMode: "rotate", rotationSeconds: 6 };
+  }
+}
+
+export async function saveAnnouncementDisplaySettings(
+  displayMode: AnnouncementDisplayMode,
+  rotationSeconds: number
+): Promise<{ success: boolean; error?: string }> {
+  const safeSeconds = Math.min(30, Math.max(3, Math.round(rotationSeconds || 6)));
+  const nowIso = new Date().toISOString();
+  const { error: err1 } = await supabase.from("site_settings").upsert(
+    { key: DISPLAY_MODE_KEY, value: displayMode, updated_at: nowIso },
+    { onConflict: "key" }
+  );
+  if (err1) return { success: false, error: err1.message };
+  const { error: err2 } = await supabase.from("site_settings").upsert(
+    { key: ROTATION_SECONDS_KEY, value: String(safeSeconds), updated_at: nowIso },
+    { onConflict: "key" }
+  );
+  if (err2) return { success: false, error: err2.message };
+  clearStoreSettingsCache();
+  return { success: true };
+}
+
 /**
- * Fetch all announcements for CMS management
+ * Fetch active published scheduled announcements strictly from public.announcements.
+ * Returns [] cleanly when all announcements are disabled, draft, or out of schedule.
  */
-export async function fetchAllAnnouncementsForCms(): Promise<AnnouncementBarConfig[]> {
-  // 1. Try announcements table first
+export async function fetchStorefrontAnnouncements(): Promise<AnnouncementBarConfig[]> {
   try {
     const { data, error } = await supabase
       .from("announcements" as any)
       .select("*")
-      .order("priority", { ascending: false });
+      .order("priority", { ascending: false })
+      .order("sort_order", { ascending: true })
+      .order("updated_at", { ascending: false });
 
-    if (!error && Array.isArray(data) && data.length > 0) {
+    if (!error && Array.isArray(data)) {
       return data as AnnouncementBarConfig[];
     }
   } catch {
-    // Fall back to site_settings
+    // Fall through if table unavailable
   }
 
-  // 2. Fall back to site_settings
+  return [];
+}
+
+/**
+ * Fetch all announcements for CMS management from authoritative public.announcements table.
+ */
+export async function fetchAllAnnouncementsForCms(): Promise<AnnouncementBarConfig[]> {
+  const { data, error } = await supabase
+    .from("announcements" as any)
+    .select("*")
+    .order("priority", { ascending: false })
+    .order("sort_order", { ascending: true })
+    .order("updated_at", { ascending: false });
+
+  if (!error && Array.isArray(data)) {
+    return data as AnnouncementBarConfig[];
+  }
+
+  // Only fall back to legacy site_settings if the announcements table failed to query
   try {
-    const { data } = await supabase
+    const { data: legacy } = await supabase
       .from("site_settings")
       .select("value")
       .eq("key", SITE_SETTINGS_KEY)
       .maybeSingle();
 
-    if (data?.value) {
-      const parsed = JSON.parse(data.value);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as AnnouncementBarConfig[];
-      }
+    if (legacy?.value) {
+      const parsed = JSON.parse(legacy.value);
+      if (Array.isArray(parsed)) return parsed as AnnouncementBarConfig[];
     }
   } catch {
-    // Fallback
+    // Ignore malformed legacy JSON
   }
 
-  // 3. Return default announcement config if none exists yet
-  const threshold = await fetchFreeShippingThreshold();
-  return [{ ...DEFAULT_ANNOUNCEMENT_BAR, free_shipping_threshold: threshold }];
+  if (error) {
+    throw new Error(error.message);
+  }
+  return [];
 }
 
 /**
- * Fetch the single active announcement for storefront display.
+ * Fetch all active storefront announcements plus display settings.
+ */
+export async function fetchActiveStorefrontAnnouncements(): Promise<AnnouncementStripPayload> {
+  const [announcements, publicCoupons, settings] = await Promise.all([
+    fetchStorefrontAnnouncements(),
+    fetchStorefrontPromotions(),
+    fetchAnnouncementDisplaySettings(),
+  ]);
+
+  const resolved = getActiveAnnouncements(announcements, publicCoupons);
+  return {
+    announcements:
+      settings.displayMode === "single" ? resolved.slice(0, 1) : resolved,
+    displayMode: settings.displayMode,
+    rotationSeconds: settings.rotationSeconds,
+  };
+}
+
+/**
+ * Fetch the single top active announcement for storefront display.
  */
 export async function fetchActiveStorefrontAnnouncement(): Promise<ActiveStorefrontAnnouncement | null> {
   const [announcements, publicCoupons] = await Promise.all([
-    fetchAllAnnouncementsForCms(),
+    fetchStorefrontAnnouncements(),
     fetchStorefrontPromotions(),
   ]);
 
@@ -476,122 +605,100 @@ export async function fetchPublicCouponsForCms(): Promise<CouponOption[]> {
 }
 
 /**
- * Save announcement configuration from CMS.
+ * Save announcement configuration in authoritative public.announcements table.
  */
 export async function saveAnnouncementInCms(
   announcement: AnnouncementBarConfig
 ): Promise<{ success: boolean; data?: AnnouncementBarConfig; error?: string }> {
-  // Validate schedule
+  if (!(announcement.name || "").trim()) {
+    return { success: false, error: "Configuration label/name is required." };
+  }
+  if (!(announcement.announcement_copy || "").trim()) {
+    return { success: false, error: "Announcement copy is required." };
+  }
+
+  const rawLink = (announcement.link_url || "").trim();
+  const safeLink = sanitizeAnnouncementLink(rawLink);
+  if (rawLink && !safeLink) {
+    return {
+      success: false,
+      error: "Announcement link URL must start with '/' or 'https://'.",
+    };
+  }
+
   const scheduleValidation = validateAnnouncementSchedule(announcement.starts_at, announcement.ends_at);
   if (!scheduleValidation.valid) {
     return { success: false, error: scheduleValidation.error };
   }
 
-  const updated: AnnouncementBarConfig = {
-    ...announcement,
-    id: announcement.id || `announcement-${Date.now()}`,
-    updated_at: new Date().toISOString(),
-    created_at: announcement.created_at || new Date().toISOString(),
+  const nowIso = new Date().toISOString();
+  const hasRealUuid = UUID_REGEX.test(announcement.id || "");
+
+  const payload: Record<string, any> = {
+    ...(hasRealUuid ? { id: announcement.id } : {}),
+    name: announcement.name.trim(),
+    is_enabled: announcement.is_enabled,
+    status: announcement.status,
+    priority: Number(announcement.priority || 0),
+    sort_order: Number(announcement.sort_order || 0),
+    free_shipping_threshold: Number(announcement.free_shipping_threshold ?? 999),
+    announcement_copy: announcement.announcement_copy.trim(),
+    link_url: safeLink,
+    link_label: (announcement.link_label || "").trim() || null,
+    coupon_link_mode: announcement.coupon_link_mode,
+    selected_coupon_id: announcement.selected_coupon_id || null,
+    selected_coupon_code: announcement.selected_coupon_code || null,
+    coupon_template: announcement.coupon_template,
+    starts_at: announcement.starts_at || null,
+    ends_at: announcement.ends_at || null,
+    updated_at: nowIso,
   };
 
-  // 1. Fetch current list from CMS store
-  const existingList = await fetchAllAnnouncementsForCms();
-  const idx = existingList.findIndex((a) => a.id === updated.id);
-  let newList: AnnouncementBarConfig[];
-  if (idx >= 0) {
-    newList = [...existingList];
-    newList[idx] = updated;
-  } else {
-    newList = [updated, ...existingList];
+  const { data: dbData, error: dbError } = await (supabase.from("announcements" as any) as any)
+    .upsert(payload, { onConflict: "id" })
+    .select()
+    .single();
+
+  if (dbError) {
+    return { success: false, error: dbError.message };
   }
 
-  // 2. Persist to site_settings (ensuring zero-downtime and local persistence)
-  try {
-    await supabase.from("site_settings").upsert(
-      {
-        key: SITE_SETTINGS_KEY,
-        value: JSON.stringify(newList),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "key" }
-    );
+  const saved = dbData as AnnouncementBarConfig;
 
-    // Keep free shipping threshold synced if provided
-    if (updated.free_shipping_threshold != null) {
+  // Only sync global shipping threshold when this announcement is actively live on storefront
+  // so drafts, disabled configs, or future campaigns never alter checkout shipping fees.
+  if (isAnnouncementScheduledAndActive(saved) && saved.free_shipping_threshold != null) {
+    try {
       await supabase.from("site_settings").upsert(
         {
           key: SHIPPING_KEY,
-          value: String(updated.free_shipping_threshold),
-          updated_at: new Date().toISOString(),
+          value: String(saved.free_shipping_threshold),
+          updated_at: nowIso,
         },
         { onConflict: "key" }
       );
+      clearStoreSettingsCache();
+    } catch {
+      // Non-admin editors may not write site_settings; keep announcements save successful
     }
-  } catch (err: any) {
-    console.error("Failed saving to site_settings:", err);
   }
 
-  // 3. If announcements table is available in DB, also persist there
-  try {
-    const payload = {
-      id: updated.id.startsWith("announcement-") ? undefined : updated.id,
-      name: updated.name,
-      is_enabled: updated.is_enabled,
-      status: updated.status,
-      priority: updated.priority,
-      free_shipping_threshold: updated.free_shipping_threshold,
-      announcement_copy: updated.announcement_copy,
-      coupon_link_mode: updated.coupon_link_mode,
-      selected_coupon_id: updated.selected_coupon_id || null,
-      coupon_template: updated.coupon_template,
-      starts_at: updated.starts_at || null,
-      ends_at: updated.ends_at || null,
-      updated_at: updated.updated_at,
-    };
-
-    const { data: dbData, error: dbError } = await supabase
-      .from("announcements" as any)
-      .upsert(payload)
-      .select()
-      .maybeSingle();
-
-    if (!dbError && dbData) {
-      return { success: true, data: dbData as AnnouncementBarConfig };
-    }
-  } catch {
-    // Ignore if announcements table does not exist
-  }
-
-  return { success: true, data: updated };
+  return { success: true, data: saved };
 }
 
 /**
  * Delete an announcement from CMS.
  */
 export async function deleteAnnouncementInCms(id: string): Promise<{ success: boolean; error?: string }> {
-  // 1. Remove from site_settings list
-  const existingList = await fetchAllAnnouncementsForCms();
-  const filtered = existingList.filter((a) => a.id !== id);
-
-  try {
-    await supabase.from("site_settings").upsert(
-      {
-        key: SITE_SETTINGS_KEY,
-        value: JSON.stringify(filtered),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "key" }
-    );
-  } catch (err: any) {
-    console.error("Failed deleting from site_settings:", err);
+  if (!UUID_REGEX.test(id || "")) {
+    return { success: false, error: "Invalid announcement ID." };
   }
 
-  // 2. Remove from announcements table if present
-  try {
-    await supabase.from("announcements" as any).delete().eq("id", id);
-  } catch {
-    // Ignore
+  const { error } = await supabase.from("announcements" as any).delete().eq("id", id);
+  if (error) {
+    return { success: false, error: error.message };
   }
 
+  clearStoreSettingsCache();
   return { success: true };
 }

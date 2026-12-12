@@ -210,10 +210,7 @@ const AdminTestimonials = () => {
               <div><Label>Sort Order</Label><Input type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} /></div>
             </div>
             <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/40">
-              <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-                <Switch checked={form.is_verified} onCheckedChange={(v) => setForm({ ...form, is_verified: v })} />
-                <span>Verified Buyer / Customer</span>
-              </label>
+              <span className="text-xs text-muted-foreground">Only publish genuine customer stories</span>
               <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
                 <Switch checked={form.is_active} onCheckedChange={(v) => setForm({ ...form, is_active: v })} />
                 <span>Active (Public)</span>

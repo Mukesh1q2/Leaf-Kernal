@@ -431,9 +431,8 @@ describe("CMS & Storefront Controls Verification", () => {
       expect(publicTestimonials[0].is_verified).toBe(true);
       expect(publicTestimonials[1].is_verified).toBe(false);
 
-      // Curated fallback is non-empty and has proper structure when database has 0 records
-      expect(CURATED_FALLBACK_TESTIMONIALS.length).toBeGreaterThan(0);
-      expect(CURATED_FALLBACK_TESTIMONIALS.every(t => t.name && t.quote && t.rating >= 1 && t.rating <= 5)).toBe(true);
+      // Hardcoded fallback customer quotes are intentionally removed so no unverified stories appear when DB is empty
+      expect(CURATED_FALLBACK_TESTIMONIALS).toHaveLength(0);
 
       // Brand quality statements ("The UVEDIQ Standard") are structured brand pillars, not user quotes
       const brandCommitments = [

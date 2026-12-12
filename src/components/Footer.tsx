@@ -5,19 +5,29 @@ import logoWhite from "@/assets/logo-white.png";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
 import { filterActiveStorefrontConcerns } from "@/lib/wellnessConcerns";
+import Newsletter from "@/components/Newsletter";
+import {
+  DEFAULT_FOOTER_COMPANY_NAV,
+  DEFAULT_FOOTER_SUPPORT_NAV,
+  fetchStorefrontNavigation,
+  isValidNavigationUrl,
+  type NavigationItemRecord,
+} from "@/lib/navigation";
 
 const Footer = () => {
   const { settings } = useStoreSettings();
   const [categories, setCategories] = useState<{ label: string; to: string }[]>([]);
   const [concerns, setConcerns] = useState<{ label: string; to: string }[]>([]);
+  const [cmsNav, setCmsNav] = useState<NavigationItemRecord[]>([]);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const [{ data: cats }, { data: cons }] = await Promise.all([
+        const [{ data: cats }, { data: cons }, navRows] = await Promise.all([
           supabase.from("categories").select("name,slug").eq("is_active", true).order("sort_order").limit(6),
           supabase.from("health_concerns").select("name,slug").eq("is_active", true).order("sort_order").limit(6),
+          fetchStorefrontNavigation(),
         ]);
 
         if (mounted) {
@@ -28,6 +38,7 @@ const Footer = () => {
             const activeCons = filterActiveStorefrontConcerns(cons).slice(0, 6);
             setConcerns(activeCons.map((c) => ({ label: c.name, to: `/shop?concern=${c.slug}` })));
           }
+          setCmsNav(navRows);
         }
       } catch (err) {
         console.warn("Could not load dynamic footer links:", err);
@@ -47,32 +58,41 @@ const Footer = () => {
   ];
 
   const shopLinks = [
-    ...(categories.length > 0
-      ? categories
-      : [{ label: "All Superfoods", to: "/shop" }]),
+    ...(categories.length > 0 ? categories : [{ label: "All Superfoods", to: "/shop" }]),
     { label: "Bundles & Combos", to: "/bundles" },
   ];
 
-  const healthConcernLinks = concerns;
+  const cmsCompany = cmsNav
+    .filter((n) => n.location === "footer_company" && n.is_active && isValidNavigationUrl(n.url))
+    .sort((a, b) => a.sort_order - b.sort_order);
 
-  const companyLinks = [
-    { label: "About Us", to: "/about" },
-    { label: "Blog", to: "/blog" },
-    { label: "Contact Us", to: "/contact" },
-    { label: "FAQs", to: "/faq" },
-    { label: "Wellness Quiz", to: "/quiz" },
-  ];
+  const cmsSupport = cmsNav
+    .filter((n) => n.location === "footer_support" && n.is_active && isValidNavigationUrl(n.url))
+    .sort((a, b) => a.sort_order - b.sort_order);
 
-  const supportLinks = [
-    { label: "FAQs", to: "/faq" },
-    { label: "Contact Customer Care", to: "/contact" },
-    { label: "My Account", to: "/account" },
-    { label: "Track Order", to: "/track" },
-    { label: "Shipping Policy", to: "/shipping-policy" },
-    { label: "Return & Refund", to: "/return-policy" },
-    { label: "Privacy Policy", to: "/privacy-policy" },
-    { label: "Terms & Conditions", to: "/terms-conditions" },
-  ];
+  const companyLinks = cmsCompany.length > 0 ? cmsCompany : DEFAULT_FOOTER_COMPANY_NAV;
+  const supportLinks = cmsSupport.length > 0 ? cmsSupport : DEFAULT_FOOTER_SUPPORT_NAV;
+
+  const renderFooterItem = (item: NavigationItemRecord) => {
+    const className = "text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors";
+    if (item.is_external || /^https?:\/\//i.test(item.url)) {
+      return (
+        <a
+          href={item.url}
+          target={item.open_in_new_tab ? "_blank" : undefined}
+          rel={item.open_in_new_tab ? "noopener noreferrer" : undefined}
+          className={className}
+        >
+          {item.label}
+        </a>
+      );
+    }
+    return (
+      <Link to={item.url} className={className}>
+        {item.label}
+      </Link>
+    );
+  };
 
   return (
     <footer className="bg-primary text-primary-foreground">
@@ -85,11 +105,16 @@ const Footer = () => {
             <p className="text-sm opacity-80 leading-relaxed mb-3">
               UVEDIQ — plant-powered superfoods rooted in Ayurveda, crafted for modern life by {settings.store_name}.
             </p>
-            <div className="text-xs text-primary-foreground/85 leading-relaxed mb-6 space-y-1">
-              <p><strong>Reg. Office:</strong> {settings.business_address}</p>
+            <div className="text-xs text-primary-foreground/85 leading-relaxed mb-4 space-y-1">
+              <p>
+                <strong>Reg. Office:</strong> {settings.business_address}
+              </p>
               <p>
                 <strong>GSTIN:</strong> {settings.gstin} · <strong>FSSAI:</strong> {settings.fssai_number}
               </p>
+            </div>
+            <div className="mb-5">
+              <Newsletter variant="compact" />
             </div>
             <div className="flex gap-3">
               {socials.map(({ Icon, url, label }) => (
@@ -120,11 +145,11 @@ const Footer = () => {
             </ul>
           </div>
 
-          {healthConcernLinks.length > 0 && (
+          {concerns.length > 0 && (
             <div>
               <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Health Concerns</h4>
               <ul className="space-y-2.5">
-                {healthConcernLinks.map((link) => (
+                {concerns.map((link) => (
                   <li key={link.label}>
                     <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
                       {link.label}
@@ -139,11 +164,7 @@ const Footer = () => {
             <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Company</h4>
             <ul className="space-y-2.5">
               {companyLinks.map((link) => (
-                <li key={link.label}>
-                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
-                    {link.label}
-                  </Link>
-                </li>
+                <li key={link.id}>{renderFooterItem(link)}</li>
               ))}
             </ul>
           </div>
@@ -152,11 +173,7 @@ const Footer = () => {
             <h4 className="font-heading text-sm font-semibold mb-4 text-primary-foreground">Customer Support</h4>
             <ul className="space-y-2.5">
               {supportLinks.map((link) => (
-                <li key={link.label}>
-                  <Link to={link.to} className="text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors">
-                    {link.label}
-                  </Link>
-                </li>
+                <li key={link.id}>{renderFooterItem(link)}</li>
               ))}
             </ul>
           </div>
@@ -165,7 +182,12 @@ const Footer = () => {
         <div className="mt-12 pt-8 border-t border-forest-light flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left">
           <p className="text-sm text-primary-foreground/80 whitespace-normal break-words">
             © {new Date().getFullYear()} UVEDIQ · {settings.store_name}. All rights reserved. | Design by{" "}
-            <a href="https://theqbitlabs.com" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary-foreground transition-colors whitespace-nowrap">
+            <a
+              href="https://theqbitlabs.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-primary-foreground transition-colors whitespace-nowrap"
+            >
               The Qbitlabs
             </a>
           </p>

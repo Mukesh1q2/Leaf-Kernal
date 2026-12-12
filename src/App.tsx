@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { MotionConfig } from "framer-motion";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -33,6 +34,7 @@ const Blog = lazy(() => import("./pages/Blog"));
 const BlogPost = lazy(() => import("./pages/BlogPost"));
 const FAQ = lazy(() => import("./pages/FAQ"));
 const Contact = lazy(() => import("./pages/Contact"));
+const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
 const Wishlist = lazy(() => import("./pages/Wishlist"));
 const CheckoutSuccess = lazy(() => import("./pages/CheckoutSuccess"));
 const CheckoutCancel = lazy(() => import("./pages/CheckoutCancel"));
@@ -77,6 +79,9 @@ const AdminDeliveries = lazy(() => import("./pages/admin/AdminDeliveries"));
 const AdminSubscriptions = lazy(() => import("./pages/admin/AdminSubscriptions"));
 const AdminMedia = lazy(() => import("./pages/admin/AdminMedia"));
 const AdminFeatureControls = lazy(() => import("./pages/admin/AdminFeatureControls"));
+const AdminNavigation = lazy(() => import("./pages/admin/AdminNavigation"));
+const AdminNewsletter = lazy(() => import("./pages/admin/AdminNewsletter"));
+const AdminQuiz = lazy(() => import("./pages/admin/AdminQuiz"));
 
 const queryClient = new QueryClient();
 
@@ -184,6 +189,7 @@ const StorefrontShell = () => {
           <Route path="/faq" element={<FAQ />} />
           <Route path="/faqs" element={<Navigate to="/faq" replace />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/unsubscribe" element={<Unsubscribe />} />
           <Route path="/checkout/success" element={<CheckoutSuccess />} />
           <Route path="/checkout/cancel" element={<CheckoutCancel />} />
           <Route path="/referral" element={<ReferralProgram />} />
@@ -208,6 +214,9 @@ const StorefrontShell = () => {
             <Route path="coupons" element={<AdminCoupons />} />
             <Route path="banners" element={<AdminBanners />} />
             <Route path="announcements" element={<AdminAnnouncements />} />
+            <Route path="navigation" element={<AdminNavigation />} />
+            <Route path="newsletter" element={<AdminNewsletter />} />
+            <Route path="quiz" element={<AdminQuiz />} />
             <Route path="customers" element={<AdminCustomers />} />
             <Route path="testimonials" element={<AdminTestimonials />} />
             <Route path="inventory" element={<AdminInventory />} />
@@ -237,6 +246,7 @@ const StorefrontShell = () => {
 };
 
 const App = () => (
+  <MotionConfig reducedMotion="user">
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <CartProvider>
@@ -254,6 +264,7 @@ const App = () => (
       </CartProvider>
     </AuthProvider>
   </QueryClientProvider>
+  </MotionConfig>
 );
 
 export default App;

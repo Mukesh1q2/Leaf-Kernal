@@ -45,14 +45,30 @@ const AdminLoyalty = () => {
   useEffect(() => { reload(); }, []);
 
   const saveSetting = async (key: string, value: string) => {
+    const clean = (value || "").trim();
+    const isMultiplier = key.endsWith("_mult");
+    const valid = isMultiplier ? /^\d+(\.\d+)?$/.test(clean) : /^\d+$/.test(clean);
+    if (!valid) {
+      toast({
+        title: "Invalid value",
+        description: isMultiplier
+          ? "Please enter a valid positive number (e.g. 1.5)."
+          : "Please enter a whole non-negative integer (e.g. 50).",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setSavingKey(key);
     const { data: existing } = await supabase.from("site_settings").select("id").eq("key", key).maybeSingle();
-    if (existing) {
-      await supabase.from("site_settings").update({ value }).eq("key", key);
-    } else {
-      await supabase.from("site_settings").insert({ key, value });
-    }
+    const { error } = existing
+      ? await supabase.from("site_settings").update({ value: clean }).eq("key", key)
+      : await supabase.from("site_settings").insert({ key, value: clean });
     setSavingKey(null);
+    if (error) {
+      toast({ title: "Save failed", description: error.message, variant: "destructive" });
+      return;
+    }
     toast({ title: "Saved", description: `${key} updated.` });
   };
 

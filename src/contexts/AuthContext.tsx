@@ -25,13 +25,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     let active = true;
-    const tryClaimPendingReferral = async () => {
+    const tryClaimPendingReferral = async (nextUser: User) => {
       if (typeof window === "undefined") return;
-      const pendingCode = sessionStorage.getItem("lk_referral_code");
+      const fromStorage = sessionStorage.getItem("lk_referral_code");
+      const fromMeta =
+        typeof nextUser.user_metadata?.pending_referral_code === "string"
+          ? nextUser.user_metadata.pending_referral_code.trim().toUpperCase()
+          : "";
+      const pendingCode = fromStorage || fromMeta;
       if (pendingCode) {
         sessionStorage.removeItem("lk_referral_code");
         try {
           await supabase.rpc("claim_referral", { p_code: pendingCode });
+          if (fromMeta) {
+            await supabase.auth.updateUser({ data: { pending_referral_code: null } });
+          }
         } catch {
           // Ignore silently if already claimed or invalid
         }
@@ -56,7 +64,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return nextUser;
       });
       if (nextUser) {
-        void tryClaimPendingReferral();
+        void tryClaimPendingReferral(nextUser);
       }
       setLoading(false);
     };

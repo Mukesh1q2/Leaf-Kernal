@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowRight, ArrowLeft, Sparkles, ShoppingBag, RefreshCw, Loader2, Check, AlertCircle } from "lucide-react";
 import Header from "@/components/Header";
@@ -7,34 +7,31 @@ import Footer from "@/components/Footer";
 import { SEOHead } from "@/components/SEOHead";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
+import { supabase } from "@/integrations/supabase/client";
+import { hasAnyCmsRole } from "@/lib/cmsRoles";
 import {
+  DEFAULT_QUIZ_CONFIG,
   fetchQuizSetupData,
   recommendProducts,
   type QuizAnswers,
   type QuizConcernOption,
+  type QuizConfig,
   type QuizFormatOption,
   type ScoredProduct,
 } from "@/lib/quiz";
 import { trackActivity } from "@/lib/activity";
 import ProductImage from "@/components/ProductImage";
 
-const LIFESTYLES = [
-  { id: "active", label: "Active", desc: "Workouts, sports, on the move" },
-  { id: "sedentary", label: "Sedentary", desc: "Mostly desk-bound days" },
-  { id: "stressed", label: "High Pressure", desc: "Busy schedule, prioritizing calm & rest" },
-  { id: "balanced", label: "Balanced", desc: "Steady everyday routines" },
-];
-const AGES = [
-  { id: "18-30", label: "18 – 30" },
-  { id: "31-45", label: "31 – 45" },
-  { id: "46-60", label: "46 – 60" },
-  { id: "60+", label: "60+" },
-];
-
 const Quiz = () => {
   const { user } = useAuth();
   const { addToCart } = useCart();
+  const [searchParams] = useSearchParams();
+  const previewParam = searchParams.get("preview") === "draft";
+
+  const [isStaffPreviewAllowed, setIsStaffPreviewAllowed] = useState(false);
   const [step, setStep] = useState(0);
+  const [quizConfig, setQuizConfig] = useState<QuizConfig>(DEFAULT_QUIZ_CONFIG);
+  const [isDraftPreview, setIsDraftPreview] = useState(false);
   const [concerns, setConcerns] = useState<QuizConcernOption[]>([]);
   const [formats, setFormats] = useState<QuizFormatOption[]>([{ id: "any", label: "No preference" }]);
   const [catalogProducts, setCatalogProducts] = useState<any[] | null>(null);
@@ -45,41 +42,76 @@ const Quiz = () => {
   const [loading, setLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!previewParam || !user?.id) {
+      setIsStaffPreviewAllowed(false);
+      return;
+    }
+    supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", user.id)
+      .then(({ data }) => {
+        const roles = (data || []).map((r: any) => r.role);
+        setIsStaffPreviewAllowed(hasAnyCmsRole(roles));
+      });
+  }, [previewParam, user?.id]);
+
   const loadQuizSetup = useCallback(async () => {
     setLoadingSetup(true);
     setSetupError(null);
     try {
-      const setup = await fetchQuizSetupData();
+      const setup = await fetchQuizSetupData(previewParam && isStaffPreviewAllowed);
       setConcerns(setup.concerns);
       setFormats(setup.formats);
       setCatalogProducts(setup.products);
+      setQuizConfig(setup.config || DEFAULT_QUIZ_CONFIG);
+      setIsDraftPreview(setup.isDraftPreview);
     } catch (err: any) {
       console.error("Failed to load quiz setup:", err);
       setSetupError("Unable to load wellness goals and current products right now. Please try again.");
     } finally {
       setLoadingSetup(false);
     }
-  }, []);
+  }, [previewParam, isStaffPreviewAllowed]);
 
   useEffect(() => {
     loadQuizSetup();
   }, [loadQuizSetup]);
 
-  const totalSteps = 4;
-  const canNext =
-    (step === 0 && (concerns.length === 0 || answers.concerns.length > 0)) ||
-    (step === 1 && answers.lifestyle) ||
-    (step === 2 && answers.ageBand) ||
-    (step === 3 && answers.format);
+  const steps = quizConfig.steps && quizConfig.steps.length > 0 ? quizConfig.steps : DEFAULT_QUIZ_CONFIG.steps;
+  const totalSteps = steps.length;
+  const activeStep = steps[Math.min(step, totalSteps - 1)];
+
+  const canNext = (() => {
+    if (!activeStep) return false;
+    if (!activeStep.required) return true;
+    if (activeStep.type === "concerns") {
+      return concerns.length === 0 || (answers.concerns || []).length > 0;
+    }
+    if (activeStep.type === "format") {
+      return Boolean(answers.format);
+    }
+    const val = answers[activeStep.key];
+    return typeof val === "string" && val.length > 0;
+  })();
 
   const submit = async () => {
     setLoading(true);
     setSubmitError(null);
     try {
       const concernNameMap = Object.fromEntries(concerns.map((c) => [c.slug, c.name]));
-      const r = await recommendProducts(answers, 6, catalogProducts || undefined, concernNameMap);
+      const r = await recommendProducts(
+        answers,
+        quizConfig.resultLimit || 6,
+        catalogProducts || undefined,
+        concernNameMap,
+        quizConfig
+      );
       setResults(r);
-      trackActivity("quiz_complete", undefined, { answers, count: r.length });
+      if (!isDraftPreview) {
+        trackActivity("quiz_complete", undefined, { answers, count: r.length });
+      }
     } catch (err: any) {
       console.error("Failed to generate recommendations:", err);
       setSubmitError("Could not calculate recommendations right now. Please try again.");
@@ -106,15 +138,20 @@ const Quiz = () => {
         url="https://leafandkernel.com/quiz"
       />
       <Header />
+      {isDraftPreview && (
+        <div className="bg-amber-600 text-white text-xs text-center py-1.5 px-4 font-medium">
+          Quiz Draft Preview Mode (Visible to authorized CMS staff only)
+        </div>
+      )}
       <main className="flex-1">
         <section className="bg-gradient-to-br from-primary to-forest-light text-primary-foreground py-12">
           <div className="container">
             <div className="flex items-center gap-2 mb-3 opacity-90">
               <Sparkles size={18} />
-              <span className="text-sm font-medium">Your Personalised Wellness Plan</span>
+              <span className="text-sm font-medium">{quizConfig.badgeLabel}</span>
             </div>
-            <h1 className="text-3xl md:text-4xl font-heading font-bold">Find your superfoods in 60 seconds</h1>
-            <p className="opacity-80 mt-2 max-w-xl">Answer 4 quick questions and we'll curate Ayurvedic picks tailored to your goals, lifestyle and age.</p>
+            <h1 className="text-3xl md:text-4xl font-heading font-bold">{quizConfig.heroTitle}</h1>
+            <p className="opacity-80 mt-2 max-w-xl">{quizConfig.heroSubtitle}</p>
           </div>
         </section>
 
@@ -123,17 +160,28 @@ const Quiz = () => {
             <div className="max-w-2xl mx-auto">
               <div className="flex items-center gap-2 mb-6">
                 {Array.from({ length: totalSteps }).map((_, i) => (
-                  <div key={i} className={`h-1.5 flex-1 rounded-full transition-colors ${i <= step ? "bg-secondary" : "bg-muted"}`} />
+                  <div
+                    key={i}
+                    className={`h-1.5 flex-1 rounded-full transition-colors ${i <= step ? "bg-secondary" : "bg-muted"}`}
+                  />
                 ))}
               </div>
-              <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">Step {step + 1} of {totalSteps}</p>
+              <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">
+                Step {step + 1} of {totalSteps}
+              </p>
 
               <AnimatePresence mode="wait">
-                <motion.div key={step} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }}>
-                  {step === 0 && (
+                <motion.div
+                  key={activeStep?.id || step}
+                  initial={{ opacity: 0, x: 20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -20 }}
+                  transition={{ duration: 0.25 }}
+                >
+                  {activeStep?.type === "concerns" && (
                     <>
-                      <h2 className="text-2xl font-heading font-bold mb-1">What are your top wellness goals?</h2>
-                      <p className="text-muted-foreground mb-6">Pick all that apply from our current focus areas.</p>
+                      <h2 className="text-2xl font-heading font-bold mb-1">{activeStep.title}</h2>
+                      <p className="text-muted-foreground mb-6">{activeStep.subtitle}</p>
                       {loadingSetup ? (
                         <div className="grid grid-cols-2 gap-3 py-2">
                           {[1, 2, 3, 4].map((i) => (
@@ -161,7 +209,7 @@ const Quiz = () => {
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
                           {concerns.map((c) => {
-                            const sel = answers.concerns.includes(c.slug);
+                            const sel = (answers.concerns || []).includes(c.slug);
                             return (
                               <button
                                 key={c.slug}
@@ -187,67 +235,89 @@ const Quiz = () => {
                       )}
                     </>
                   )}
-                  {step === 1 && (
+
+                  {activeStep?.type === "single_choice" && (
                     <>
-                      <h2 className="text-2xl font-heading font-bold mb-1">How would you describe your routine?</h2>
-                      <p className="text-muted-foreground mb-6">Choose the closest daily pattern.</p>
+                      <h2 className="text-2xl font-heading font-bold mb-1">{activeStep.title}</h2>
+                      <p className="text-muted-foreground mb-6">{activeStep.subtitle}</p>
                       <div className="grid grid-cols-2 gap-3">
-                        {LIFESTYLES.map((l) => (
-                          <button key={l.id} type="button" onClick={() => setAnswers((a) => ({ ...a, lifestyle: l.id }))} className={`p-4 rounded-xl border text-left transition-all ${answers.lifestyle === l.id ? "border-secondary bg-secondary/5" : "border-border hover:border-secondary/50"}`}>
-                            <div className="font-medium text-foreground">{l.label}</div>
-                            <div className="text-xs text-muted-foreground mt-0.5">{l.desc}</div>
-                          </button>
-                        ))}
+                        {(activeStep.options || []).map((opt) => {
+                          const selected = answers[activeStep.key] === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setAnswers((a) => ({ ...a, [activeStep.key]: opt.id }))}
+                              className={`p-4 rounded-xl border text-left transition-all ${
+                                selected ? "border-secondary bg-secondary/5" : "border-border hover:border-secondary/50"
+                              }`}
+                            >
+                              <div className="font-medium text-foreground">{opt.label}</div>
+                              {opt.desc && <div className="text-xs text-muted-foreground mt-0.5">{opt.desc}</div>}
+                            </button>
+                          );
+                        })}
                       </div>
                     </>
                   )}
-                  {step === 2 && (
+
+                  {activeStep?.type === "format" && (
                     <>
-                      <h2 className="text-2xl font-heading font-bold mb-1">Your age group?</h2>
-                      <p className="text-muted-foreground mb-6">Helps us match practical everyday formats for your routine.</p>
-                      <div className="grid grid-cols-2 gap-3">
-                        {AGES.map((a) => (
-                          <button key={a.id} type="button" onClick={() => setAnswers((x) => ({ ...x, ageBand: a.id }))} className={`p-4 rounded-xl border text-center transition-all ${answers.ageBand === a.id ? "border-secondary bg-secondary/5" : "border-border hover:border-secondary/50"}`}>
-                            <span className="font-semibold text-foreground">{a.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                  {step === 3 && (
-                    <>
-                      <h2 className="text-2xl font-heading font-bold mb-1">Preferred format?</h2>
-                      <p className="text-muted-foreground mb-6">Only formats currently available in stock are shown below.</p>
+                      <h2 className="text-2xl font-heading font-bold mb-1">{activeStep.title}</h2>
+                      <p className="text-muted-foreground mb-6">{activeStep.subtitle}</p>
                       <div className="grid grid-cols-2 gap-3">
                         {formats.map((f) => (
-                          <button key={f.id} type="button" onClick={() => setAnswers((a) => ({ ...a, format: f.id }))} className={`p-4 rounded-xl border text-center transition-all ${answers.format === f.id ? "border-secondary bg-secondary/5" : "border-border hover:border-secondary/50"}`}>
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setAnswers((a) => ({ ...a, format: f.id }))}
+                            className={`p-4 rounded-xl border text-center transition-all ${
+                              answers.format === f.id ? "border-secondary bg-secondary/5" : "border-border hover:border-secondary/50"
+                            }`}
+                          >
                             <span className="font-medium text-foreground">{f.label}</span>
                           </button>
                         ))}
                       </div>
-                      {submitError && (
-                        <div className="mt-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive flex items-center justify-between gap-2">
-                          <span>{submitError}</span>
-                          <button type="button" onClick={submit} className="underline font-semibold shrink-0">
-                            Retry
-                          </button>
-                        </div>
-                      )}
                     </>
+                  )}
+
+                  {step === totalSteps - 1 && submitError && (
+                    <div className="mt-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive flex items-center justify-between gap-2">
+                      <span>{submitError}</span>
+                      <button type="button" onClick={submit} className="underline font-semibold shrink-0">
+                        Retry
+                      </button>
+                    </div>
                   )}
                 </motion.div>
               </AnimatePresence>
 
               <div className="flex items-center justify-between mt-8">
-                <button disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-30">
+                <button
+                  type="button"
+                  disabled={step === 0}
+                  onClick={() => setStep((s) => Math.max(0, s - 1))}
+                  className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-30"
+                >
                   <ArrowLeft size={16} /> Back
                 </button>
                 {step < totalSteps - 1 ? (
-                  <button disabled={!canNext} onClick={() => setStep((s) => s + 1)} className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50">
+                  <button
+                    type="button"
+                    disabled={!canNext}
+                    onClick={() => setStep((s) => s + 1)}
+                    className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50"
+                  >
                     Next <ArrowRight size={16} />
                   </button>
                 ) : (
-                  <button disabled={!canNext || loading} onClick={submit} className="inline-flex items-center gap-2 px-6 py-3 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors disabled:opacity-50">
+                  <button
+                    type="button"
+                    disabled={!canNext || loading}
+                    onClick={submit}
+                    className="inline-flex items-center gap-2 px-6 py-3 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors disabled:opacity-50"
+                  >
                     {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />} See My Plan
                   </button>
                 )}
@@ -258,18 +328,30 @@ const Quiz = () => {
               <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
                 <div>
                   <h2 className="text-2xl md:text-3xl font-heading font-bold">Your wellness plan</h2>
-                  <p className="text-muted-foreground mt-1">{results.length} curated picks for {answers.concerns.length} goals.</p>
+                  <p className="text-muted-foreground mt-1">
+                    {results.length} curated picks for {answers.concerns.length} goals.
+                  </p>
                 </div>
-                <button onClick={reset} className="inline-flex items-center gap-1.5 text-sm text-secondary hover:underline">
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="inline-flex items-center gap-1.5 text-sm text-secondary hover:underline"
+                >
                   <RefreshCw size={14} /> Retake quiz
                 </button>
               </div>
               {results.length === 0 ? (
                 <div className="text-center py-16 bg-muted rounded-2xl">
-                  <p className="text-muted-foreground mb-3">No active in-stock products matched yet — explore our shop or try broader options.</p>
+                  <p className="text-muted-foreground mb-3">
+                    No active in-stock products matched yet — explore our shop or try broader options.
+                  </p>
                   <div className="flex items-center justify-center gap-4">
-                    <button type="button" onClick={reset} className="text-secondary hover:underline">Retake quiz</button>
-                    <Link to="/shop" className="text-primary font-semibold hover:underline">Browse Shop</Link>
+                    <button type="button" onClick={reset} className="text-secondary hover:underline">
+                      Retake quiz
+                    </button>
+                    <Link to="/shop" className="text-primary font-semibold hover:underline">
+                      Browse Shop
+                    </Link>
                   </div>
                 </div>
               ) : (
@@ -281,7 +363,13 @@ const Quiz = () => {
                       </h3>
                       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
                         {exactResults.map(({ product, reasons }, idx) => (
-                          <motion.div key={product.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.05 }} className="bg-background border border-border rounded-2xl overflow-hidden flex flex-col">
+                          <motion.div
+                            key={product.id}
+                            initial={{ opacity: 0, y: 16 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: idx * 0.05 }}
+                            className="bg-background border border-border rounded-2xl overflow-hidden flex flex-col"
+                          >
                             <Link to={`/product/${product.slug}`} className="aspect-square bg-cream-dark overflow-hidden">
                               <ProductImage
                                 src={product.image_url}
@@ -291,7 +379,12 @@ const Quiz = () => {
                               />
                             </Link>
                             <div className="p-4 flex-1 flex flex-col">
-                              <Link to={`/product/${product.slug}`} className="font-heading font-semibold text-foreground hover:text-secondary">{product.name}</Link>
+                              <Link
+                                to={`/product/${product.slug}`}
+                                className="font-heading font-semibold text-foreground hover:text-secondary"
+                              >
+                                {product.name}
+                              </Link>
                               {reasons.length > 0 && (
                                 <ul className="mt-2 space-y-1">
                                   {reasons.slice(0, 3).map((r, i) => (
@@ -303,7 +396,11 @@ const Quiz = () => {
                               )}
                               <div className="mt-auto pt-3 flex items-center justify-between">
                                 <span className="font-bold text-foreground">₹{product.price}</span>
-                                <button type="button" onClick={() => addToCart(product.id, 1)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-lg hover:bg-forest-light transition-colors">
+                                <button
+                                  type="button"
+                                  onClick={() => addToCart(product.id, 1)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-lg hover:bg-forest-light transition-colors"
+                                >
                                   <ShoppingBag size={12} /> Add
                                 </button>
                               </div>
@@ -324,7 +421,13 @@ const Quiz = () => {
                       </p>
                       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
                         {catalogExtras.map(({ product, reasons }, idx) => (
-                          <motion.div key={product.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.05 }} className="bg-background border border-border rounded-2xl overflow-hidden flex flex-col">
+                          <motion.div
+                            key={product.id}
+                            initial={{ opacity: 0, y: 16 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: idx * 0.05 }}
+                            className="bg-background border border-border rounded-2xl overflow-hidden flex flex-col"
+                          >
                             <Link to={`/product/${product.slug}`} className="aspect-square bg-cream-dark overflow-hidden">
                               <ProductImage
                                 src={product.image_url}
@@ -334,7 +437,12 @@ const Quiz = () => {
                               />
                             </Link>
                             <div className="p-4 flex-1 flex flex-col">
-                              <Link to={`/product/${product.slug}`} className="font-heading font-semibold text-foreground hover:text-secondary">{product.name}</Link>
+                              <Link
+                                to={`/product/${product.slug}`}
+                                className="font-heading font-semibold text-foreground hover:text-secondary"
+                              >
+                                {product.name}
+                              </Link>
                               {reasons.length > 0 && (
                                 <ul className="mt-2 space-y-1">
                                   {reasons.slice(0, 2).map((r, i) => (
@@ -346,7 +454,11 @@ const Quiz = () => {
                               )}
                               <div className="mt-auto pt-3 flex items-center justify-between">
                                 <span className="font-bold text-foreground">₹{product.price}</span>
-                                <button type="button" onClick={() => addToCart(product.id, 1)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-lg hover:bg-forest-light transition-colors">
+                                <button
+                                  type="button"
+                                  onClick={() => addToCart(product.id, 1)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground text-xs font-semibold rounded-lg hover:bg-forest-light transition-colors"
+                                >
                                   <ShoppingBag size={12} /> Add
                                 </button>
                               </div>
@@ -359,7 +471,16 @@ const Quiz = () => {
                 </div>
               )}
               <div className="text-center mt-10 text-sm text-muted-foreground">
-                {user ? "Your plan is saved to your activity." : <>Sign in to save your plan. <Link to="/auth" className="text-secondary hover:underline">Sign in</Link></>}
+                {user ? (
+                  "Your plan is saved to your activity."
+                ) : (
+                  <>
+                    Sign in to save your plan.{" "}
+                    <Link to="/auth" className="text-secondary hover:underline">
+                      Sign in
+                    </Link>
+                  </>
+                )}
               </div>
             </div>
           )}

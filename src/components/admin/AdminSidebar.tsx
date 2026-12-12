@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Package, ShoppingCart, FileText, HelpCircle,
   ArrowLeft, Star, Gift, Image, Users, Settings, BarChart3, Archive, ClipboardList, Shield,
   PackageOpen, ShoppingBag, Award, UserPlus, FolderTree, Heart, MapPin, MessageSquare, Truck,
-  RefreshCw, SlidersHorizontal, Megaphone
+  RefreshCw, SlidersHorizontal, Megaphone, Menu as MenuIcon, Sparkles, Mail
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link } from "react-router-dom";
@@ -51,6 +51,9 @@ const allSections = [
     adminOnly: false,
     items: [
       { title: "Announcement Bar", url: "/admin/announcements", icon: Megaphone },
+      { title: "Navigation Menu", url: "/admin/navigation", icon: MenuIcon },
+      { title: "Wellness Quiz", url: "/admin/quiz", icon: Sparkles },
+      { title: "Newsletter", url: "/admin/newsletter", icon: Mail },
       { title: "Media Library", url: "/admin/media", icon: Image },
       { title: "Blog", url: "/admin/blog", icon: FileText },
       { title: "FAQs", url: "/admin/faqs", icon: HelpCircle },

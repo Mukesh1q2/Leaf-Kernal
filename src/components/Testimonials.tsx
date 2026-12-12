@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Star, Quote, CheckCircle2, MessageSquareHeart } from "lucide-react";
+import { Star, Quote, MessageSquareHeart } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { TestimonialItem, CURATED_FALLBACK_TESTIMONIALS } from "@/lib/testimonialsData";
+import { TestimonialItem } from "@/lib/testimonialsData";
 
 export const Testimonials = () => {
   const [testimonials, setTestimonials] = useState<TestimonialItem[]>([]);
@@ -35,38 +35,28 @@ export const Testimonials = () => {
     };
   }, []);
 
-  if (loading) {
-    return (
-      <section className="py-16 md:py-24 bg-background">
-        <div className="container text-center">
-          <div className="animate-pulse space-y-4 max-w-md mx-auto">
-            <div className="h-4 bg-muted rounded w-1/3 mx-auto" />
-            <div className="h-8 bg-muted rounded w-2/3 mx-auto" />
-          </div>
-        </div>
-      </section>
-    );
+  // Do not display placeholder or fabricated stories while no real approved rows exist.
+  if (loading || testimonials.length === 0) {
+    return null;
   }
-
-  const displayTestimonials = testimonials.length > 0 ? testimonials : CURATED_FALLBACK_TESTIMONIALS;
 
   return (
     <section className="py-16 md:py-24 bg-background border-t border-border">
       <div className="container">
         <div className="text-center mb-12">
           <span className="text-secondary text-sm font-semibold uppercase tracking-widest flex items-center justify-center gap-1.5">
-            <MessageSquareHeart size={16} /> Verified Customer Stories
+            <MessageSquareHeart size={16} /> Community Highlights
           </span>
           <h2 className="text-3xl md:text-4xl font-heading font-bold text-foreground mt-2">
-            Real Experiences, Real Wellness
+            Shared Customer Stories
           </h2>
           <p className="text-muted-foreground text-sm max-w-xl mx-auto mt-2">
-            Read authentic feedback from everyday people who have made Leaf &amp; Kernel superfoods part of their daily routine.
+            Stories curated in our CMS from Leaf &amp; Kernel customers. Purchase-verified product reviews are listed on individual product pages.
           </p>
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {displayTestimonials.map((t, i) => (
+          {testimonials.map((t, i) => (
             <motion.div
               key={t.id}
               initial={{ opacity: 0, y: 20 }}
@@ -76,7 +66,6 @@ export const Testimonials = () => {
               className="bg-card rounded-2xl p-6 border border-border shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow relative"
             >
               <div>
-                {/* Rating stars & Quote Icon */}
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex gap-1" aria-label={`${t.rating} out of 5 stars`}>
                     {[...Array(t.rating || 5)].map((_, starIdx) => (
@@ -86,13 +75,11 @@ export const Testimonials = () => {
                   <Quote className="h-6 w-6 text-muted-foreground/30" />
                 </div>
 
-                {/* Quote text */}
                 <p className="text-foreground/90 text-sm leading-relaxed mb-6 italic">
                   "{t.quote}"
                 </p>
               </div>
 
-              {/* Customer details */}
               <div className="pt-4 border-t border-border flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   {t.photo_url ? (
@@ -107,12 +94,7 @@ export const Testimonials = () => {
                     </div>
                   )}
                   <div>
-                    <div className="flex items-center gap-1">
-                      <p className="font-semibold text-sm text-foreground">{t.name}</p>
-                      {t.is_verified && (
-                        <CheckCircle2 size={13} className="text-secondary" title="Verified Customer" />
-                      )}
-                    </div>
+                    <p className="font-semibold text-sm text-foreground">{t.name}</p>
                     {t.city && (
                       <p className="text-xs text-muted-foreground">{t.city}</p>
                     )}

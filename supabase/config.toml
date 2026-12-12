@@ -1,1 +1,10 @@
 project_id = "zqumclyhsgzjolbgfcwa"
+
+[functions.auth-send-email]
+verify_jwt = false
+
+[functions.submit-contact-inquiry]
+verify_jwt = false
+
+[functions.newsletter-action]
+verify_jwt = false

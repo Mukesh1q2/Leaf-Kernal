@@ -13,10 +13,17 @@ const PHONE_RE = /^[+]?[\d\s().-]{7,}$/;
 
 const Contact = () => {
   const { settings } = useStoreSettings();
-  const [form, setForm] = useState({ name: "", email: "", phone: "", subject: "", message: "" });
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    subject: "",
+    message: "",
+    website: "", // honeypot
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<{ referenceId?: string; emailStatus?: string } | null>(null);
 
   const validate = () => {
     const e: Record<string, string> = {};
@@ -34,21 +41,34 @@ const Contact = () => {
     e.preventDefault();
     if (!validate()) return;
     setSubmitting(true);
-    const payload: any = {
-      name: form.name.trim(),
-      email: form.email.trim(),
-      subject: form.subject.trim(),
-      message: form.phone ? `Phone: ${form.phone}\n\n${form.message.trim()}` : form.message.trim(),
-    };
-    const { error } = await supabase.from("contact_inquiries" as any).insert(payload);
-    if (error) {
-      toast.error("Something went wrong. Please try again.");
-    } else {
-      toast.success("Thank you! We'll get back to you within 24 hours.");
-      setForm({ name: "", email: "", phone: "", subject: "", message: "" });
-      setSubmitted(true);
+
+    try {
+      const { data, error } = await supabase.functions.invoke("submit-contact-inquiry", {
+        body: {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          subject: form.subject.trim(),
+          message: form.message.trim(),
+          website: form.website,
+        },
+      });
+
+      if (error || !data?.ok) {
+        throw new Error(data?.error || error?.message || "Could not send message.");
+      }
+
+      toast.success("Message received! Our customer care team will reply within 24 hours.");
+      setForm({ name: "", email: "", phone: "", subject: "", message: "", website: "" });
+      setSubmitted({
+        referenceId: data.id ? String(data.id).slice(0, 8).toUpperCase() : undefined,
+        emailStatus: data.emailStatus,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Something went wrong. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   const fieldClass = (key: string) =>
@@ -79,7 +99,9 @@ const Contact = () => {
                   <div>
                     <h3 className="font-semibold text-foreground">Email</h3>
                     <p className="text-muted-foreground">
-                      <a href={`mailto:${settings.contact_email}`} className="hover:text-secondary transition-colors">{settings.contact_email}</a>
+                      <a href={`mailto:${settings.contact_email}`} className="hover:text-secondary transition-colors">
+                        {settings.contact_email}
+                      </a>
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">Response within 24 hours</p>
                   </div>
@@ -89,7 +111,9 @@ const Contact = () => {
                   <div>
                     <h3 className="font-semibold text-foreground">Phone &amp; WhatsApp</h3>
                     <p className="text-muted-foreground flex flex-col sm:flex-row sm:gap-3">
-                      <a href={`tel:${settings.support_phone}`} className="hover:text-secondary transition-colors">{settings.support_phone}</a>
+                      <a href={`tel:${settings.support_phone}`} className="hover:text-secondary transition-colors">
+                        {settings.support_phone}
+                      </a>
                       <a
                         href={`https://wa.me/${settings.whatsapp_number}?text=Hi!%20I%20have%20a%20question%20about%20UVEDIQ%20products.`}
                         target="_blank"
@@ -107,57 +131,195 @@ const Contact = () => {
                   <div>
                     <h3 className="font-semibold text-foreground">Registered Office</h3>
                     <p className="text-muted-foreground text-sm leading-relaxed">
-                      {settings.store_name.toUpperCase()}<br />
+                      {settings.store_name.toUpperCase()}
+                      <br />
                       {settings.business_address}
                     </p>
                     <div className="mt-2 pt-2 border-t border-border/60 text-xs text-muted-foreground space-y-0.5">
-                      <p><strong>GSTIN:</strong> {settings.gstin}</p>
-                      <p><strong>FSSAI License:</strong> {settings.fssai_number}</p>
+                      <p>
+                        <strong>GSTIN:</strong> {settings.gstin}
+                      </p>
+                      <p>
+                        <strong>FSSAI License:</strong> {settings.fssai_number}
+                      </p>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
+
             {submitted ? (
               <div className="border border-secondary/30 bg-secondary/5 rounded-2xl p-8 text-center flex flex-col items-center">
                 <CheckCircle2 size={48} className="text-secondary mb-3" />
-                <h3 className="text-xl font-heading font-bold text-foreground">Message sent!</h3>
-                <p className="text-muted-foreground mt-1">We'll get back to you within 24 hours.</p>
+                <h3 className="text-xl font-heading font-bold text-foreground">Inquiry Saved!</h3>
+                <p className="text-muted-foreground mt-1">
+                  Thank you — we'll respond to your inquiry within 24 hours.
+                </p>
+                {submitted.referenceId && (
+                  <p className="text-xs font-mono text-muted-foreground mt-2">
+                    Reference ID: {submitted.referenceId}
+                  </p>
+                )}
+                {submitted.emailStatus === "sent" && (
+                  <p className="text-xs text-secondary mt-1">Confirmation email dispatched.</p>
+                )}
                 <div className="flex flex-col sm:flex-row gap-3 mt-6">
-                  <Link to="/shop" className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors">
+                  <Link
+                    to="/shop"
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors"
+                  >
                     <ShoppingBag size={16} /> Shop Now
                   </Link>
-                  <button onClick={() => setSubmitted(false)} className="px-6 py-3 rounded-lg border border-border text-foreground hover:bg-muted transition-colors font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setSubmitted(null)}
+                    className="px-6 py-3 rounded-lg border border-border text-foreground hover:bg-muted transition-colors font-medium"
+                  >
                     Send another message
                   </button>
                 </div>
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
-                <div>
-                  <input type="text" placeholder="Your Name *" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={fieldClass("name")} />
-                  {errors.name && <p className="text-xs text-destructive mt-1">{errors.name}</p>}
+                <div className="sr-only" aria-hidden="true">
+                  <label htmlFor="contact-website">Leave empty</label>
+                  <input
+                    id="contact-website"
+                    name="website"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={form.website}
+                    onChange={(e) => setForm({ ...form, website: e.target.value })}
+                  />
                 </div>
                 <div>
-                  <input type="email" placeholder="Your Email *" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={fieldClass("email")} />
-                  {errors.email && <p className="text-xs text-destructive mt-1">{errors.email}</p>}
+                  <label htmlFor="contact-name" className="block text-sm font-medium text-foreground mb-1">
+                    Your Name <span className="text-destructive">*</span>
+                  </label>
+                  <input
+                    id="contact-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="e.g. Ananya Rao"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    aria-invalid={!!errors.name}
+                    aria-describedby={errors.name ? "contact-name-error" : undefined}
+                    className={fieldClass("name")}
+                  />
+                  {errors.name && (
+                    <p id="contact-name-error" className="text-xs text-destructive mt-1">
+                      {errors.name}
+                    </p>
+                  )}
                 </div>
                 <div>
-                  <input type="tel" placeholder="Phone Number (optional)" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} className={fieldClass("phone")} />
-                  {errors.phone && <p className="text-xs text-destructive mt-1">{errors.phone}</p>}
+                  <label htmlFor="contact-email" className="block text-sm font-medium text-foreground mb-1">
+                    Your Email <span className="text-destructive">*</span>
+                  </label>
+                  <input
+                    id="contact-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="name@example.com"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    aria-invalid={!!errors.email}
+                    aria-describedby={errors.email ? "contact-email-error" : undefined}
+                    className={fieldClass("email")}
+                  />
+                  {errors.email && (
+                    <p id="contact-email-error" className="text-xs text-destructive mt-1">
+                      {errors.email}
+                    </p>
+                  )}
                 </div>
                 <div>
-                  <input type="text" placeholder="Subject *" value={form.subject} onChange={e => setForm({ ...form, subject: e.target.value })} className={fieldClass("subject")} />
-                  {errors.subject && <p className="text-xs text-destructive mt-1">{errors.subject}</p>}
+                  <label htmlFor="contact-phone" className="block text-sm font-medium text-foreground mb-1">
+                    Phone Number <span className="text-xs text-muted-foreground font-normal">(optional)</span>
+                  </label>
+                  <input
+                    id="contact-phone"
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="+91 98765 43210"
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    aria-invalid={!!errors.phone}
+                    aria-describedby={errors.phone ? "contact-phone-error" : undefined}
+                    className={fieldClass("phone")}
+                  />
+                  {errors.phone && (
+                    <p id="contact-phone-error" className="text-xs text-destructive mt-1">
+                      {errors.phone}
+                    </p>
+                  )}
                 </div>
                 <div>
-                  <textarea placeholder="Your Message *" value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} rows={5} className={`${fieldClass("message")} resize-none`} />
-                  {errors.message && <p className="text-xs text-destructive mt-1">{errors.message}</p>}
+                  <label htmlFor="contact-subject" className="block text-sm font-medium text-foreground mb-1">
+                    Subject <span className="text-destructive">*</span>
+                  </label>
+                  <input
+                    id="contact-subject"
+                    name="subject"
+                    type="text"
+                    placeholder="How can we help?"
+                    value={form.subject}
+                    onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                    aria-invalid={!!errors.subject}
+                    aria-describedby={errors.subject ? "contact-subject-error" : undefined}
+                    className={fieldClass("subject")}
+                  />
+                  {errors.subject && (
+                    <p id="contact-subject-error" className="text-xs text-destructive mt-1">
+                      {errors.subject}
+                    </p>
+                  )}
                 </div>
-                <button type="submit" disabled={submitting} className="w-full flex items-center justify-center gap-2 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50">
-                  {submitting ? <><Loader2 size={16} className="animate-spin" /> Sending...</> : <>Send Message <Send size={16} /></>}
+                <div>
+                  <label htmlFor="contact-message" className="block text-sm font-medium text-foreground mb-1">
+                    Message <span className="text-destructive">*</span>
+                  </label>
+                  <textarea
+                    id="contact-message"
+                    name="message"
+                    placeholder="Write your question or order number here..."
+                    value={form.message}
+                    onChange={(e) => setForm({ ...form, message: e.target.value })}
+                    rows={5}
+                    aria-invalid={!!errors.message}
+                    aria-describedby={errors.message ? "contact-message-error" : undefined}
+                    className={`${fieldClass("message")} resize-none`}
+                  />
+                  {errors.message && (
+                    <p id="contact-message-error" className="text-xs text-destructive mt-1">
+                      {errors.message}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full flex items-center justify-center gap-2 py-3 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-forest-light transition-colors disabled:opacity-50"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" /> Sending...
+                    </>
+                  ) : (
+                    <>
+                      Send Message <Send size={16} />
+                    </>
+                  )}
                 </button>
-                <Link to="/shop" className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg border border-border text-foreground hover:bg-muted transition-colors font-medium">
+                <Link
+                  to="/shop"
+                  className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg border border-border text-foreground hover:bg-muted transition-colors font-medium"
+                >
                   <ShoppingBag size={16} /> Shop Now
                 </Link>
               </form>
