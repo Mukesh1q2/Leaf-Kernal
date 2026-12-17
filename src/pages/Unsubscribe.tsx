@@ -15,7 +15,9 @@ const Unsubscribe = () => {
   useEffect(() => {
     if (!token) {
       setStatus("error");
-      setErrorMsg("Missing unsubscribe token in link.");
+      setErrorMsg(
+        "No unsubscribe token was found in this URL. Please open the unsubscribe link from the bottom of your Leaf & Kernel email, or contact support below to be removed manually."
+      );
       return;
     }
 

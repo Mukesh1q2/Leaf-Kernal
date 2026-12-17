@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Instagram, Facebook, Twitter, Youtube } from "lucide-react";
 import logoWhite from "@/assets/logo-white.png";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
@@ -16,6 +16,8 @@ import {
 
 const Footer = () => {
   const { settings } = useStoreSettings();
+  const { pathname } = useLocation();
+  const showCompactNewsletter = pathname !== "/";
   const [categories, setCategories] = useState<{ label: string; to: string }[]>([]);
   const [concerns, setConcerns] = useState<{ label: string; to: string }[]>([]);
   const [cmsNav, setCmsNav] = useState<NavigationItemRecord[]>([]);
@@ -134,9 +136,11 @@ const Footer = () => {
                 <strong>GSTIN:</strong> {settings.gstin} · <strong>FSSAI:</strong> {settings.fssai_number}
               </p>
             </div>
-            <div className="mb-5">
-              <Newsletter variant="compact" />
-            </div>
+            {showCompactNewsletter && (
+              <div className="mb-5">
+                <Newsletter variant="compact" />
+              </div>
+            )}
             <div className="flex gap-3">
               {socials.map(({ Icon, url, label }) => (
                 <a

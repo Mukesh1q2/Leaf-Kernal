@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
 
 const SENSITIVE_KEY_PATTERN = /(password|secret|token|api[_-]?key|email|phone|mobile|address|signature|pincode|pin_code|rzp|razorpay)/i;
 
@@ -58,14 +59,21 @@ export async function logAdminActivity(params: {
       ...(params.details || {}),
     });
 
-    await supabase.from("admin_activity_log").insert({
+    const { error } = await supabase.from("admin_activity_log").insert({
       admin_id: adminId,
       action: params.action,
       entity_type: params.entityType,
       entity_id: params.entityId || null,
       details: payloadDetails as any,
     });
-  } catch {
-    // Audit log persistence must never crash primary CMS workflows
+
+    if (error) {
+      console.warn("Audit log write failed:", error.message);
+      toast.warning("Action saved, but activity audit log could not be recorded.", {
+        description: error.message,
+      });
+    }
+  } catch (err: any) {
+    console.warn("Audit log exception:", err?.message || err);
   }
 }

@@ -14,10 +14,11 @@ function filterVisibleProducts(rows: any[]): any[] {
   });
 }
 
-export const TrendingProducts = () => {
+export const TrendingProducts = ({ excludeIds = [] }: { excludeIds?: string[] } = {}) => {
   const { settings, loading: settingsLoading } = useStoreSettings();
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const excludeKey = excludeIds.join(",");
 
   useEffect(() => {
     if (settingsLoading) return;
@@ -27,6 +28,7 @@ export const TrendingProducts = () => {
       return;
     }
 
+    const excluded = new Set(excludeIds);
     let cancelled = false;
     setLoading(true);
 
@@ -50,38 +52,49 @@ export const TrendingProducts = () => {
             }
             return;
           }
-          // Manual mode with zero picked products: deterministic top-rated fallback capped at 4
+          // Manual mode with zero picked products: only show non-duplicate top-rated items (avoid cloning Best Sellers)
           const { data: fallbackData } = await supabase
             .from("products")
             .select("*, category:categories(id, slug, is_active)")
             .eq("is_active", true)
             .order("rating", { ascending: false })
-            .limit(Math.min(limit, 4));
+            .limit(Math.min(limit + excluded.size, 12));
           if (!cancelled) {
-            setProducts(filterVisibleProducts(fallbackData || []));
+            setProducts(
+              filterVisibleProducts(fallbackData || [])
+                .filter((p: any) => !excluded.has(p.id))
+                .slice(0, limit)
+            );
             setLoading(false);
           }
           return;
         }
 
-        const { data, error } = await supabase.rpc("get_trending_products" as any, { p_limit: limit });
+        const { data, error } = await supabase.rpc("get_trending_products" as any, {
+          p_limit: limit + excluded.size,
+        });
         if (!error && data && data.length > 0) {
+          const uniqueTrending = (data as any[]).filter((p: any) => !excluded.has(p.id)).slice(0, limit);
           if (!cancelled) {
-            setProducts(data);
+            setProducts(uniqueTrending);
             setLoading(false);
           }
           return;
         }
 
-        // Auto-mode fallback when 14-day activity ledger is still empty
+        // Auto-mode fallback when 14-day activity ledger is still empty: only show items not already displayed above
         const { data: fallbackData } = await supabase
           .from("products")
           .select("*, category:categories(id, slug, is_active)")
           .eq("is_active", true)
           .order("rating", { ascending: false })
-          .limit(Math.min(limit, 4));
+          .limit(Math.min(limit + excluded.size, 12));
         if (!cancelled) {
-          setProducts(filterVisibleProducts(fallbackData || []));
+          setProducts(
+            filterVisibleProducts(fallbackData || [])
+              .filter((p: any) => !excluded.has(p.id))
+              .slice(0, limit)
+          );
           setLoading(false);
         }
       } catch {
@@ -101,6 +114,7 @@ export const TrendingProducts = () => {
     settings.home_trending_mode,
     settings.home_trending_limit,
     settings.home_trending_product_ids,
+    excludeKey,
   ]);
 
   if (!settingsLoading && !settings.home_trending_enabled) return null;
@@ -115,35 +129,47 @@ export const TrendingProducts = () => {
   );
 };
 
-export const RecommendedForYou = () => {
+export const RecommendedForYou = ({
+  excludeIds = [],
+  onLoadedIds,
+}: {
+  excludeIds?: string[];
+  onLoadedIds?: (ids: string[]) => void;
+} = {}) => {
   const { user } = useAuth();
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const excludeKey = excludeIds.join(",");
+
   useEffect(() => {
     if (!user) {
+      onLoadedIds?.([]);
       setLoading(false);
       return;
     }
+    const excluded = new Set(excludeIds);
     (async () => {
       try {
-        const { data, error } = await supabase.rpc("get_recommended_products" as any, { p_user_id: user.id, p_limit: 8 });
+        const { data, error } = await supabase.rpc("get_recommended_products" as any, {
+          p_user_id: user.id,
+          p_limit: 8 + excluded.size,
+        });
         if (!error && data && data.length > 0) {
-          setProducts(data);
+          const uniqueRecs = (data as any[]).filter((p: any) => !excluded.has(p.id)).slice(0, 8);
+          setProducts(uniqueRecs);
+          onLoadedIds?.(uniqueRecs.map((p: any) => p.id));
         } else {
-          const { data: fallbackData } = await supabase
-            .from("products")
-            .select("*, category:categories(id, slug, is_active)")
-            .eq("is_active", true)
-            .limit(4);
-          setProducts(filterVisibleProducts(fallbackData || []));
+          setProducts([]);
+          onLoadedIds?.([]);
         }
       } catch {
         setProducts([]);
+        onLoadedIds?.([]);
       } finally {
         setLoading(false);
       }
     })();
-  }, [user]);
+  }, [user, excludeKey]);
   if (!user || (!loading && products.length === 0)) return null;
   return (
     <ProductCarousel

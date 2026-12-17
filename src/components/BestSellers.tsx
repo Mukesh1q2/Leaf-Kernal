@@ -17,7 +17,7 @@ function filterVisibleCatalogProducts(rows: any[]): any[] {
   });
 }
 
-const BestSellers = () => {
+const BestSellers = ({ onLoadedIds }: { onLoadedIds?: (ids: string[]) => void } = {}) => {
   const { settings, loading: settingsLoading } = useStoreSettings();
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,6 +27,7 @@ const BestSellers = () => {
     if (settingsLoading) return;
     if (!settings.home_best_sellers_enabled) {
       setProducts([]);
+      onLoadedIds?.([]);
       setLoading(false);
       return;
     }
@@ -51,6 +52,7 @@ const BestSellers = () => {
             const ordered = selectedIds.map((id) => byId.get(id)).filter(Boolean).slice(0, limit);
             if (!cancelled) {
               setProducts(ordered);
+              onLoadedIds?.(ordered.map((p: any) => p.id));
               setLoading(false);
             }
             return;
@@ -64,7 +66,9 @@ const BestSellers = () => {
             .order("review_count", { ascending: false })
             .limit(Math.min(limit, 4));
           if (!cancelled) {
-            setProducts(filterVisibleCatalogProducts(featuredFallback || []));
+            const visible = filterVisibleCatalogProducts(featuredFallback || []);
+            setProducts(visible);
+            onLoadedIds?.(visible.map((p: any) => p.id));
             setLoading(false);
           }
           return;
@@ -80,12 +84,15 @@ const BestSellers = () => {
           .limit(limit);
 
         if (!cancelled) {
-          setProducts(filterVisibleCatalogProducts(data || []));
+          const visible = filterVisibleCatalogProducts(data || []);
+          setProducts(visible);
+          onLoadedIds?.(visible.map((p: any) => p.id));
           setLoading(false);
         }
       } catch {
         if (!cancelled) {
           setProducts([]);
+          onLoadedIds?.([]);
           setLoading(false);
         }
       }

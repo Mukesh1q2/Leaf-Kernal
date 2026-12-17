@@ -271,6 +271,7 @@ const AdminBanners = () => {
         : null;
 
   const liveHeroCount = banners.filter((b) => b.position === "hero" && getBannerEffectiveStatus(b) === "Live").length;
+  const expiredActiveBanners = banners.filter((b) => b.is_active && getBannerEffectiveStatus(b) === "Expired");
 
   return (
     <div className="space-y-6">
@@ -286,6 +287,23 @@ const AdminBanners = () => {
           <Plus className="mr-2 h-4 w-4" /> Add Banner
         </Button>
       </div>
+
+      {expiredActiveBanners.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">
+              {expiredActiveBanners.length} banner(s) are toggled Active but past their End Date
+            </p>
+            <p className="mt-0.5 opacity-90">
+              Expired banners are automatically hidden from customers. Until a Live Hero banner is scheduled ({liveHeroCount} live right now), the homepage shows your Store Settings fallback hero.
+            </p>
+          </div>
+        </div>
+      )}
 
       <Card>
         <CardContent className="p-0 overflow-x-auto">

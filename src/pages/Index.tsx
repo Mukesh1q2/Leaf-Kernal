@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import Header from "@/components/Header";
 import HeroSection from "@/components/HeroSection";
 import HealthConcerns from "@/components/HealthConcerns";
@@ -15,6 +16,19 @@ import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 const Index = () => {
   const { settings } = useStoreSettings();
+  const [bestSellerIds, setBestSellerIds] = useState<string[]>([]);
+  const [recommendedIds, setRecommendedIds] = useState<string[]>([]);
+
+  const handleBestSellerIds = useCallback((ids: string[]) => {
+    setBestSellerIds((prev) => (prev.join(",") === ids.join(",") ? prev : ids));
+  }, []);
+
+  const handleRecommendedIds = useCallback((ids: string[]) => {
+    setRecommendedIds((prev) => (prev.join(",") === ids.join(",") ? prev : ids));
+  }, []);
+
+  const trendingExcludeIds = Array.from(new Set([...bestSellerIds, ...recommendedIds]));
+
   return (
     <div className="min-h-screen bg-background">
       <SEOHead
@@ -27,9 +41,9 @@ const Index = () => {
       <main>
         <HeroSection />
         <HealthConcerns />
-        <BestSellers />
-        <RecommendedForYou />
-        <TrendingProducts />
+        <BestSellers onLoadedIds={handleBestSellerIds} />
+        <RecommendedForYou excludeIds={bestSellerIds} onLoadedIds={handleRecommendedIds} />
+        <TrendingProducts excludeIds={trendingExcludeIds} />
         <StatsSection />
         <BrandCommitments />
         <Testimonials />

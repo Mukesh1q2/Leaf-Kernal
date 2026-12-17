@@ -238,5 +238,39 @@ describe("Leaf & Kernel CMS + Storefront Remediation Suite", () => {
     expect(m2).toContain("can_user_review_product");
     expect(m2).toContain("issue_referral_coupon_for_order");
     expect(m2).toContain("bulk_import_serviceable_pincodes");
+
+    const m3 = readRepoFile("supabase/migrations/20261217103000_audit_remediation_cleanup.sql");
+    expect(m3).toContain("pincode_check_enabled");
+    expect(m3).toContain("location = 'footer_company'");
+    expect(m3).toContain("THE POWERHOUSE 4-PACK COMBO");
+  });
+
+  it("11. Guards /checkout/success, deduplicates homepage sections & hides double newsletter", () => {
+    const checkoutSuccessSrc = readRepoFile("src/pages/CheckoutSuccess.tsx");
+    expect(checkoutSuccessSrc).toContain("Checking your order...");
+    expect(checkoutSuccessSrc).toContain("We could not verify an order here");
+    expect(checkoutSuccessSrc).toContain("isConfirmedOrder");
+
+    const indexSrc = readRepoFile("src/pages/Index.tsx");
+    expect(indexSrc).toContain("onLoadedIds={handleBestSellerIds}");
+    expect(indexSrc).toContain("excludeIds={trendingExcludeIds}");
+
+    const recSrc = readRepoFile("src/components/RecommendationWidgets.tsx");
+    expect(recSrc).toContain("!excluded.has(p.id)");
+
+    const footerSrc = readRepoFile("src/components/Footer.tsx");
+    expect(footerSrc).toContain("showCompactNewsletter");
+
+    const navSrc = readRepoFile("src/lib/navigation.ts");
+    expect(navSrc).not.toContain('id: "fc-faq"');
+
+    const unsubSrc = readRepoFile("src/pages/Unsubscribe.tsx");
+    expect(unsubSrc).toContain("No unsubscribe token was found");
+
+    const actLogSrc = readRepoFile("src/lib/adminActivityLog.ts");
+    expect(actLogSrc).toContain("activity audit log could not be recorded");
+
+    const adminBannersSrc = readRepoFile("src/pages/admin/AdminBanners.tsx");
+    expect(adminBannersSrc).toContain("expiredActiveBanners.length > 0");
   });
 });

@@ -50,8 +50,7 @@ export const DEFAULT_FOOTER_COMPANY_NAV: NavigationItemRecord[] = [
   { id: "fc-about", location: "footer_company", parent_id: null, label: "About Us", url: "/about", is_external: false, open_in_new_tab: false, sort_order: 10, is_active: true },
   { id: "fc-blog", location: "footer_company", parent_id: null, label: "Blog", url: "/blog", is_external: false, open_in_new_tab: false, sort_order: 20, is_active: true },
   { id: "fc-contact", location: "footer_company", parent_id: null, label: "Contact Us", url: "/contact", is_external: false, open_in_new_tab: false, sort_order: 30, is_active: true },
-  { id: "fc-faq", location: "footer_company", parent_id: null, label: "FAQs", url: "/faq", is_external: false, open_in_new_tab: false, sort_order: 40, is_active: true },
-  { id: "fc-quiz", location: "footer_company", parent_id: null, label: "Wellness Quiz", url: "/quiz", is_external: false, open_in_new_tab: false, sort_order: 50, is_active: true },
+  { id: "fc-quiz", location: "footer_company", parent_id: null, label: "Wellness Quiz", url: "/quiz", is_external: false, open_in_new_tab: false, sort_order: 40, is_active: true },
 ];
 
 export const DEFAULT_FOOTER_SUPPORT_NAV: NavigationItemRecord[] = [
