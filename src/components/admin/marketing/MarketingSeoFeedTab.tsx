@@ -56,7 +56,7 @@ export function MarketingSeoFeedTab({
         .select("id, name, slug, short_description, description, price, original_price, stock_quantity, image_url, is_active, category_id, seo_title, seo_description, rating, review_count")
         .order("name"),
       supabase.from("categories").select("id, slug, is_active"),
-      supabase.from("blog_posts").select("id, title, slug, excerpt, seo_title, seo_description, is_published").order("created_at", { ascending: false }).limit(25),
+      supabase.from("blog_posts").select("id, title, slug, excerpt, featured_image_alt, is_published").order("created_at", { ascending: false }).limit(25),
       supabase
         .from("site_settings")
         .select("key, value")
@@ -333,7 +333,7 @@ export function MarketingSeoFeedTab({
                       <TableRow key={b.id}>
                         <TableCell className="text-xs font-medium">{b.title}</TableCell>
                         <TableCell><Badge variant={b.is_published ? "default" : "secondary"} className="text-[10px]">{b.is_published ? "Published" : "Draft"}</Badge></TableCell>
-                        <TableCell className="text-xs text-muted-foreground truncate max-w-md">{b.seo_title || b.excerpt || b.title}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground truncate max-w-md">{b.excerpt || b.featured_image_alt || b.title}</TableCell>
                       </TableRow>
                     ))
                   )}
