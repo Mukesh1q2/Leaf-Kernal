@@ -272,5 +272,12 @@ describe("Leaf & Kernel CMS + Storefront Remediation Suite", () => {
 
     const adminBannersSrc = readRepoFile("src/pages/admin/AdminBanners.tsx");
     expect(adminBannersSrc).toContain("expiredActiveBanners.length > 0");
+
+    const bestSellersSrc = readRepoFile("src/components/BestSellers.tsx");
+    const carouselSrc = readRepoFile("src/components/ProductCarousel.tsx");
+    const shopSrc = readRepoFile("src/pages/Shop.tsx");
+    expect(bestSellersSrc).not.toContain("New Launch");
+    expect(carouselSrc).not.toContain("New Launch");
+    expect(shopSrc).not.toContain("New Launch");
   });
 });

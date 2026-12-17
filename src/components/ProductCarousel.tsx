@@ -84,13 +84,7 @@ const ProductCarousel = ({ title, subtitle, products, loading, emptyText }: Prop
                     <span className="text-sm font-medium text-foreground">{product.rating}</span>
                     <span className="text-xs text-muted-foreground">({product.review_count})</span>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-1 mt-2">
-                    <span className="text-[11px] font-semibold text-secondary bg-secondary/10 px-2 py-0.5 rounded-full">
-                      ✨ New Launch
-                    </span>
-                  </div>
-                )}
+                ) : null}
                 {(() => {
                   const applicableOffer = promotions.find((o) =>
                     isOfferEligibleForProduct(o, product.id, product.category_id)
