@@ -277,7 +277,10 @@ serve(async (req) => {
       bItems.forEach((bi: any, idx: number) => {
         const p = bi.products;
         if (!p.is_active) {
-          throw new Error(`Product "${p.name}" inside bundle "${bundle.name}" is inactive.`);
+          return new Response(
+            JSON.stringify({ error: `Product "${p.name}" inside bundle "${bundle.name}" is inactive.` }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
         }
         const totalQty = Number(bi.quantity || 1) * cb.quantity;
         recordDemand(p, totalQty);
@@ -304,13 +307,20 @@ serve(async (req) => {
       });
     }
 
-    // 4. Loyalty redemption & store shipping settings
+    // 4. Loyalty redemption, pincode serviceability flag, & store shipping settings
     const { data: settingsRows } = await supabase
       .from("site_settings")
       .select("key, value")
-      .in("key", ["loyalty_redeem_rate", "loyalty_max_redeem_pct", "free_shipping_threshold", "standard_shipping_fee"]);
+      .in("key", [
+        "loyalty_redeem_rate",
+        "loyalty_max_redeem_pct",
+        "free_shipping_threshold",
+        "standard_shipping_fee",
+        "pincode_check_enabled",
+      ]);
 
     const settingsMap = new Map((settingsRows || []).map((r: any) => [r.key, r.value]));
+    const manualServiceabilityReview = settingsMap.get("pincode_check_enabled") === "false";
     const freeShippingThreshold = Math.max(1, Number(settingsMap.get("free_shipping_threshold")) || 999);
     const rawShippingFee = settingsMap.get("standard_shipping_fee");
     const standardShippingFee =
@@ -544,6 +554,13 @@ serve(async (req) => {
         status: isConflict ? 409 : 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    if (manualServiceabilityReview) {
+      await supabase
+        .from("orders")
+        .update({ manual_serviceability_review: true })
+        .eq("id", pendingOrderId);
     }
 
     return new Response(JSON.stringify({

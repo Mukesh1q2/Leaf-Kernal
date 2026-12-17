@@ -238,6 +238,7 @@ export type Database = {
           content: string | null
           created_at: string
           excerpt: string | null
+          featured_image_alt: string | null
           id: string
           image_url: string | null
           is_published: boolean | null
@@ -253,6 +254,7 @@ export type Database = {
           content?: string | null
           created_at?: string
           excerpt?: string | null
+          featured_image_alt?: string | null
           id?: string
           image_url?: string | null
           is_published?: boolean | null
@@ -268,6 +270,7 @@ export type Database = {
           content?: string | null
           created_at?: string
           excerpt?: string | null
+          featured_image_alt?: string | null
           id?: string
           image_url?: string | null
           is_published?: boolean | null
@@ -354,6 +357,7 @@ export type Database = {
           description: string | null
           id: string
           image_url: string | null
+          is_active: boolean
           name: string
           parent_id: string | null
           slug: string
@@ -364,6 +368,7 @@ export type Database = {
           description?: string | null
           id?: string
           image_url?: string | null
+          is_active?: boolean
           name: string
           parent_id?: string | null
           slug: string
@@ -374,6 +379,7 @@ export type Database = {
           description?: string | null
           id?: string
           image_url?: string | null
+          is_active?: boolean
           name?: string
           parent_id?: string | null
           slug?: string
@@ -496,6 +502,8 @@ export type Database = {
           first_order_only: boolean | null
           id: string
           is_active: boolean | null
+          is_referral_reward: boolean
+          issued_for_user_id: string | null
           max_discount: number | null
           max_uses: number | null
           min_order_value: number | null
@@ -520,6 +528,8 @@ export type Database = {
           first_order_only?: boolean | null
           id?: string
           is_active?: boolean | null
+          is_referral_reward?: boolean
+          issued_for_user_id?: string | null
           max_discount?: number | null
           max_uses?: number | null
           min_order_value?: number | null
@@ -544,6 +554,8 @@ export type Database = {
           first_order_only?: boolean | null
           id?: string
           is_active?: boolean | null
+          is_referral_reward?: boolean
+          issued_for_user_id?: string | null
           max_discount?: number | null
           max_uses?: number | null
           min_order_value?: number | null
@@ -851,6 +863,7 @@ export type Database = {
           id: string
           loyalty_discount: number
           loyalty_points_redeemed: number
+          manual_serviceability_review: boolean
           shipping: number | null
           status: string
           stock_deducted: boolean
@@ -870,6 +883,7 @@ export type Database = {
           id?: string
           loyalty_discount?: number
           loyalty_points_redeemed?: number
+          manual_serviceability_review?: boolean
           shipping?: number | null
           status?: string
           stock_deducted?: boolean
@@ -889,6 +903,7 @@ export type Database = {
           id?: string
           loyalty_discount?: number
           loyalty_points_redeemed?: number
+          manual_serviceability_review?: boolean
           shipping?: number | null
           status?: string
           stock_deducted?: boolean
@@ -905,37 +920,52 @@ export type Database = {
           bundle_price: number
           created_at: string | null
           description: string | null
+          height_cm: number
           id: string
           image_url: string | null
           is_active: boolean | null
+          is_value_pack: boolean
+          length_cm: number
           name: string
           original_total: number
           slug: string
           updated_at: string | null
+          weight_grams: number
+          width_cm: number
         }
         Insert: {
           bundle_price?: number
           created_at?: string | null
           description?: string | null
+          height_cm?: number
           id?: string
           image_url?: string | null
           is_active?: boolean | null
+          is_value_pack?: boolean
+          length_cm?: number
           name: string
           original_total?: number
           slug: string
           updated_at?: string | null
+          weight_grams?: number
+          width_cm?: number
         }
         Update: {
           bundle_price?: number
           created_at?: string | null
           description?: string | null
+          height_cm?: number
           id?: string
           image_url?: string | null
           is_active?: boolean | null
+          is_value_pack?: boolean
+          length_cm?: number
           name?: string
           original_total?: number
           slug?: string
           updated_at?: string | null
+          weight_grams?: number
+          width_cm?: number
         }
         Relationships: []
       }
@@ -1113,31 +1143,46 @@ export type Database = {
         Row: {
           created_at: string | null
           id: string
+          qualifying_order_id: string | null
           referral_code: string
           referred_email: string
           referred_user_id: string | null
           referrer_id: string
+          reward_coupon_code: string | null
+          reward_coupon_id: string | null
+          reward_error: string | null
           reward_given: boolean | null
+          reward_type: string
           status: string | null
         }
         Insert: {
           created_at?: string | null
           id?: string
+          qualifying_order_id?: string | null
           referral_code: string
           referred_email: string
           referred_user_id?: string | null
           referrer_id: string
+          reward_coupon_code?: string | null
+          reward_coupon_id?: string | null
+          reward_error?: string | null
           reward_given?: boolean | null
+          reward_type?: string
           status?: string | null
         }
         Update: {
           created_at?: string | null
           id?: string
+          qualifying_order_id?: string | null
           referral_code?: string
           referred_email?: string
           referred_user_id?: string | null
           referrer_id?: string
+          reward_coupon_code?: string | null
+          reward_coupon_id?: string | null
+          reward_error?: string | null
           reward_given?: boolean | null
+          reward_type?: string
           status?: string | null
         }
         Relationships: []

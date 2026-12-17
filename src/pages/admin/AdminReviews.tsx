@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Check, X, Star, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const AdminReviews = () => {
   const [reviews, setReviews] = useState<any[]>([]);
@@ -44,6 +45,13 @@ const AdminReviews = () => {
       toast({ title: "Update Failed", description: error.message, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "status_change",
+      entityType: "review",
+      entityId: id,
+      summary: is_approved ? "Approved customer review" : "Unapproved / rejected customer review",
+      after: { is_approved },
+    });
     toast({ title: is_approved ? "Review approved" : "Review rejected" });
     fetchReviews();
   };
@@ -58,6 +66,12 @@ const AdminReviews = () => {
       toast({ title: "Delete Failed", description: error.message, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "delete",
+      entityType: "review",
+      entityId: deleteTargetId,
+      summary: "Deleted customer product review",
+    });
     toast({ title: "Review deleted" });
     fetchReviews();
   };

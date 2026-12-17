@@ -213,7 +213,8 @@ describe("Storefront & Admin Fixes Regression Suite", () => {
       expect(bundlesSrc).toContain("computedItemTotal");
       expect(bundlesSrc).toContain("hasUnavailableItem");
       expect(bundlesSrc).toContain("outOfStock");
-      expect(bundlesSrc).toContain('categories.slug", "bundles"');
+      expect(bundlesSrc).toContain('from("product_bundles")');
+      expect(bundlesSrc).toContain("is_value_pack");
       expect(bundlesSrc).toContain("/product/${item.product.slug}");
 
       expect(cartCtxSrc).toContain("row.products.is_active === false");

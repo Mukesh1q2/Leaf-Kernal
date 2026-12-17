@@ -66,7 +66,7 @@ const Header = () => {
       fetchStorefrontNavigation(),
     ]).then(([catRes, navRows]) => {
       if (!active) return;
-      setCategories(catRes.data || []);
+      setCategories((catRes.data || []).filter((c: any) => c.slug !== "bundles"));
       setCmsNavItems(navRows);
     });
     return () => {

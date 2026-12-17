@@ -27,6 +27,7 @@ export type QuizStepConfig = {
   type: QuizStepType;
   title: string;
   subtitle: string;
+  enabled?: boolean;
   required: boolean;
   multiSelect: boolean;
   options: QuizOptionRule[];
@@ -227,7 +228,11 @@ export function validateQuizConfig(
     return { valid: false, errors };
   }
   const seenKeys = new Set<string>();
-  for (const step of config.steps) {
+  const enabledSteps = config.steps.filter((s) => s.enabled !== false);
+  if (enabledSteps.length === 0) {
+    errors.push("At least one quiz step must remain enabled.");
+  }
+  for (const step of enabledSteps) {
     if (!step.title?.trim()) errors.push(`Step '${step.id}' needs a question title.`);
     if (!step.key?.trim()) errors.push(`Step '${step.id}' needs a key.`);
     if (seenKeys.has(step.key)) errors.push(`Duplicate step key '${step.key}'.`);
@@ -257,11 +262,23 @@ export function validateQuizConfig(
   return { valid: errors.length === 0, errors };
 }
 
+export function isProductEligibleForQuiz(p: any): boolean {
+  if (!p || p.is_active === false) return false;
+  if (p.stock_quantity !== null && p.stock_quantity !== undefined && Number(p.stock_quantity) <= 0) {
+    return false;
+  }
+  if (p.category) {
+    if (p.category.is_active === false || p.category.slug === "bundles") {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function deriveQuizFormatOptions(products: any[]): QuizFormatOption[] {
   const seen = new Map<string, string>();
   for (const p of products || []) {
-    if (p?.is_active === false) continue;
-    if (p?.stock_quantity !== null && p?.stock_quantity !== undefined && p.stock_quantity <= 0) continue;
+    if (!isProductEligibleForQuiz(p)) continue;
     const slug = p?.category?.slug;
     const name = p?.category?.name;
     if (slug && name && !seen.has(slug)) {
@@ -280,13 +297,7 @@ export function scoreProductsForQuiz(
   concernNameMap: Record<string, string> = {},
   quizConfig: QuizConfig = DEFAULT_QUIZ_CONFIG
 ): ScoredProduct[] {
-  const activeInStock = (rawProducts || []).filter((p) => {
-    if (!p || p.is_active === false) return false;
-    if (p.stock_quantity !== null && p.stock_quantity !== undefined && Number(p.stock_quantity) <= 0) {
-      return false;
-    }
-    return true;
-  });
+  const activeInStock = (rawProducts || []).filter(isProductEligibleForQuiz);
 
   if (activeInStock.length === 0) return [];
 
@@ -336,9 +347,9 @@ export function scoreProductsForQuiz(
       }
     }
 
-    // 2. Category / Pack Format preference
+    // 2. Category / Pack Format preference (prioritized cleanly when selected)
     if (answers.format && answers.format !== "any" && p.category?.slug === answers.format) {
-      score += 2;
+      score += 5;
       reasons.push(`Available in ${p.category.name}`);
     }
 
@@ -417,7 +428,7 @@ export async function fetchQuizSetupData(previewDraft: boolean = false): Promise
         .order("sort_order"),
       supabase
         .from("products")
-        .select("*, category:categories(slug, name), product_health_concerns(concern_id, health_concerns(slug, name, is_active))")
+        .select("*, category:categories(slug, name, is_active), product_health_concerns(concern_id, health_concerns(slug, name, is_active))")
         .eq("is_active", true)
         .gt("stock_quantity", 0),
       versionPromise,
@@ -431,9 +442,19 @@ export async function fetchQuizSetupData(previewDraft: boolean = false): Promise
     name: c.name,
   }));
 
-  const products = productsData || [];
+  const products = (productsData || []).filter(isProductEligibleForQuiz);
   const formats = deriveQuizFormatOptions(products);
-  const config: QuizConfig = versionRow?.config?.steps ? versionRow.config : DEFAULT_QUIZ_CONFIG;
+  let resolvedVersionRow = versionRow;
+  if (previewDraft && !resolvedVersionRow?.config?.steps) {
+    const { data: pubFallback } = await (supabase.from("quiz_versions" as any) as any)
+      .select("version_number, status, config")
+      .eq("status", "published")
+      .order("version_number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    resolvedVersionRow = pubFallback;
+  }
+  const config: QuizConfig = resolvedVersionRow?.config?.steps ? resolvedVersionRow.config : DEFAULT_QUIZ_CONFIG;
 
   return {
     concerns: activeConcerns,
@@ -455,12 +476,12 @@ export async function recommendProducts(
   if (!products) {
     const { data, error } = await supabase
       .from("products")
-      .select("*, category:categories(slug, name), product_health_concerns(concern_id, health_concerns(slug, name, is_active))")
+      .select("*, category:categories(slug, name, is_active), product_health_concerns(concern_id, health_concerns(slug, name, is_active))")
       .eq("is_active", true)
       .gt("stock_quantity", 0);
 
     if (error) throw new Error(error.message);
-    products = data || [];
+    products = (data || []).filter(isProductEligibleForQuiz);
   }
 
   return scoreProductsForQuiz(products, answers, limit, concernNameMap, quizConfig);

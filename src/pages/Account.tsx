@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWishlist } from "@/contexts/WishlistContext";
 import { supabase } from "@/integrations/supabase/client";
-import { User, Package, Heart, MapPin, LogOut, Edit2, Save, Loader2, Trash2, Plus, Star, RefreshCw, Pause, Play, XCircle, RotateCcw, Truck, Lock, AlertTriangle } from "lucide-react";
+import { User, Package, Heart, MapPin, LogOut, Edit2, Save, Loader2, Trash2, Plus, Star, RefreshCw, Pause, Play, XCircle, RotateCcw, Truck, Lock, AlertTriangle, Gift } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -276,6 +276,12 @@ const Account = () => {
                 <tab.icon size={18} /> {tab.label}
               </button>
             ))}
+            <Link
+              to="/referral"
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium text-foreground hover:bg-muted transition-colors"
+            >
+              <Gift size={18} className="text-secondary" /> Refer &amp; Earn (10% Off)
+            </Link>
             <button onClick={signOut} className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors">
               <LogOut size={18} /> Sign Out
             </button>
@@ -317,6 +323,22 @@ const Account = () => {
                       <p className="font-medium text-foreground">{profile?.phone || "Not set"}</p>
                     )}
                   </div>
+                </div>
+                <div className="mt-6 pt-5 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                      <Gift size={15} className="text-secondary" /> Refer &amp; Earn 10% Off Your Next Order
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Share your personal invite link and unlock a 10% single-use coupon after your friend&apos;s first delivery.
+                    </p>
+                  </div>
+                  <Link
+                    to="/referral"
+                    className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-forest-light transition-colors shrink-0"
+                  >
+                    Open Referral Program
+                  </Link>
                 </div>
               </div>
             )}

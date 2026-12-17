@@ -32,7 +32,11 @@ const Footer = () => {
 
         if (mounted) {
           if (cats && cats.length > 0) {
-            setCategories(cats.map((c) => ({ label: c.name, to: `/shop?category=${c.slug}` })));
+            setCategories(
+              cats
+                .filter((c) => c.slug !== "bundles")
+                .map((c) => ({ label: c.name, to: `/shop?category=${c.slug}` }))
+            );
           }
           if (cons && cons.length > 0) {
             const activeCons = filterActiveStorefrontConcerns(cons).slice(0, 6);
@@ -73,14 +77,31 @@ const Footer = () => {
   const companyLinks = cmsCompany.length > 0 ? cmsCompany : DEFAULT_FOOTER_COMPANY_NAV;
   const supportLinks = cmsSupport.length > 0 ? cmsSupport : DEFAULT_FOOTER_SUPPORT_NAV;
 
+  const whatsappHref = `https://wa.me/${(settings.whatsapp_number || "918796745590").replace(/\D/g, "")}`;
+
+  const resolveSupportHref = (item: NavigationItemRecord) => {
+    if (
+      item.location === "footer_support" &&
+      /customer care|whatsapp/i.test(item.label)
+    ) {
+      return { href: whatsappHref, external: true, newTab: true };
+    }
+    return {
+      href: /^https:\/\/wa\.me\//i.test(item.url) ? whatsappHref : item.url,
+      external: item.is_external || /^https?:\/\//i.test(item.url),
+      newTab: item.open_in_new_tab,
+    };
+  };
+
   const renderFooterItem = (item: NavigationItemRecord) => {
     const className = "text-sm text-primary-foreground/85 hover:text-primary-foreground transition-colors";
-    if (item.is_external || /^https?:\/\//i.test(item.url)) {
+    const target = resolveSupportHref(item);
+    if (target.external) {
       return (
         <a
-          href={item.url}
-          target={item.open_in_new_tab ? "_blank" : undefined}
-          rel={item.open_in_new_tab ? "noopener noreferrer" : undefined}
+          href={target.href}
+          target={target.newTab ? "_blank" : undefined}
+          rel={target.newTab ? "noopener noreferrer" : undefined}
           className={className}
         >
           {item.label}
@@ -88,7 +109,7 @@ const Footer = () => {
       );
     }
     return (
-      <Link to={item.url} className={className}>
+      <Link to={target.href} className={className}>
         {item.label}
       </Link>
     );

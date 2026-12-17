@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Star, Loader2, CheckCircle2 } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const emptyForm = { name: "", city: "", product: "", quote: "", photo_url: "", rating: "5", sort_order: "0", is_active: true, is_verified: false };
 
@@ -91,14 +92,26 @@ const AdminTestimonials = () => {
         toast({ title: "Failed to update testimonial", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "update",
+        entityType: "testimonial",
+        entityId: editId,
+        summary: `Updated testimonial for "${payload.name}"`,
+      });
       toast({ title: "Testimonial updated successfully" });
     } else {
-      const { error } = await supabase.from("testimonials").insert(payload);
+      const { data: inserted, error } = await supabase.from("testimonials").insert(payload).select("id").maybeSingle();
       if (error) {
         setSaving(false);
         toast({ title: "Failed to create testimonial", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "create",
+        entityType: "testimonial",
+        entityId: inserted?.id || null,
+        summary: `Created testimonial for "${payload.name}"`,
+      });
       toast({ title: "Testimonial created successfully" });
     }
 
@@ -126,6 +139,12 @@ const AdminTestimonials = () => {
     if (error) {
       toast({ title: "Failed to delete testimonial", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "testimonial",
+        entityId: deleteDialog.testimonialId,
+        summary: `Deleted testimonial for "${deleteDialog.customerName}"`,
+      });
       toast({ title: "Testimonial deleted successfully" });
       fetchData();
     }

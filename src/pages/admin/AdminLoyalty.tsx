@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Award, Settings as SettingsIcon, UserPlus } from "lucide-react";
+import { Award, Settings as SettingsIcon, UserPlus, Gift } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const SETTING_KEYS = [
   { key: "loyalty_signup_bonus", label: "Signup bonus (pts)" },
@@ -26,6 +28,7 @@ const AdminLoyalty = () => {
   const { toast } = useToast();
   const [points, setPoints] = useState<any[]>([]);
   const [balances, setBalances] = useState<any[]>([]);
+  const [referrals, setReferrals] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [adjUserId, setAdjUserId] = useState("");
   const [adjPoints, setAdjPoints] = useState("");
@@ -33,13 +36,15 @@ const AdminLoyalty = () => {
   const [savingKey, setSavingKey] = useState<string | null>(null);
 
   const reload = async () => {
-    const [{ data: p }, { data: b }, { data: s }] = await Promise.all([
+    const [{ data: p }, { data: b }, { data: s }, { data: refs }] = await Promise.all([
       supabase.from("loyalty_points").select("*").order("created_at", { ascending: false }).limit(100),
       supabase.from("loyalty_balances").select("*").order("total_points", { ascending: false }).limit(50),
       supabase.from("site_settings").select("key,value").in("key", SETTING_KEYS.map(s => s.key)),
+      supabase.from("referrals").select("*").order("created_at", { ascending: false }).limit(100),
     ]);
     setPoints(p || []);
     setBalances(b || []);
+    setReferrals(refs || []);
     setSettings(Object.fromEntries((s || []).map((r: any) => [r.key, r.value])));
   };
   useEffect(() => { reload(); }, []);
@@ -69,6 +74,13 @@ const AdminLoyalty = () => {
       toast({ title: "Save failed", description: error.message, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "update",
+      entityType: "site_settings",
+      entityId: key,
+      summary: `Updated loyalty setting ${key} to ${clean}`,
+      after: { key, value: clean },
+    });
     toast({ title: "Saved", description: `${key} updated.` });
   };
 
@@ -78,6 +90,13 @@ const AdminLoyalty = () => {
       p_user_id: adjUserId, p_points: parseInt(adjPoints, 10), p_reason: adjReason || "Manual",
     });
     if (error) { toast({ title: "Failed", description: error.message, variant: "destructive" }); return; }
+    await logAdminActivity({
+      action: "update",
+      entityType: "loyalty_points",
+      entityId: adjUserId,
+      summary: `Adjusted loyalty points (${adjPoints}) for user ${adjUserId.slice(0, 8)}`,
+      details: { points: parseInt(adjPoints, 10), reason: adjReason || "Manual" },
+    });
     toast({ title: "Points adjusted", description: `${adjPoints} pts applied.` });
     setAdjUserId(""); setAdjPoints(""); setAdjReason("");
     reload();
@@ -102,6 +121,7 @@ const AdminLoyalty = () => {
       <Tabs defaultValue="transactions">
         <TabsList>
           <TabsTrigger value="transactions">Transactions</TabsTrigger>
+          <TabsTrigger value="referrals"><Gift className="h-3.5 w-3.5 mr-1" /> Referrals ({referrals.length})</TabsTrigger>
           <TabsTrigger value="adjust"><UserPlus className="h-3.5 w-3.5 mr-1" /> Manual Adjust</TabsTrigger>
           <TabsTrigger value="settings"><SettingsIcon className="h-3.5 w-3.5 mr-1" /> Settings</TabsTrigger>
         </TabsList>
@@ -138,6 +158,51 @@ const AdminLoyalty = () => {
                 </TableRow>
               ))}
             </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="referrals">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">Referral 10% Coupon Rewards</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Code</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Reward Coupon</TableHead>
+                    <TableHead>Error / Note</TableHead>
+                    <TableHead>Date</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {referrals.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                        No referrals recorded yet
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {referrals.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="font-mono text-xs">{r.referral_code}</TableCell>
+                      <TableCell>
+                        <Badge variant={r.reward_given ? "default" : "secondary"} className="text-[11px] capitalize">
+                          {r.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs font-semibold">
+                        {r.reward_coupon_code || (r.reward_given ? "Issued" : "Pending delivery")}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{r.reward_error || "—"}</TableCell>
+                      <TableCell className="text-xs">{format(new Date(r.created_at), "MMM dd, yyyy")}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
               </Table>
             </CardContent>
           </Card>

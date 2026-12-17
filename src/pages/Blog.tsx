@@ -18,7 +18,7 @@ const Blog = () => {
     try {
       const { data, error: queryError } = await supabase
         .from("blog_posts")
-        .select("id, title, slug, excerpt, category, image_url, published_at, created_at")
+        .select("id, title, slug, excerpt, category, image_url, featured_image_alt, published_at, created_at")
         .eq("is_published", true)
         .order("published_at", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false });
@@ -151,7 +151,7 @@ const Blog = () => {
                     <div className="aspect-video bg-cream-dark overflow-hidden">
                       <img
                         src={post.image_url || "/logo.png"}
-                        alt={post.title}
+                        alt={post.featured_image_alt || post.title}
                         onError={(e) => {
                           (e.currentTarget as HTMLImageElement).src = "/logo.png";
                         }}

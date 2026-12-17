@@ -19,6 +19,7 @@ import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog"
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { validateProductPricing, parseProductStockQuantity, validateSlug, generateSlug, resolveProductDeleteMode } from "@/lib/cmsValidation";
 import { generateSafeCsv } from "@/lib/adminReports";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
 import ProductImage from "@/components/ProductImage";
 
@@ -121,6 +122,12 @@ const AdminProducts = () => {
       return;
     }
     toast({ title: `Updated status for ${ids.length} products` });
+    await logAdminActivity({
+      action: "status_change",
+      entityType: "product",
+      summary: `Bulk set ${ids.length} product(s) to ${isActive ? "Active" : "Draft"}`,
+      details: { count: ids.length, is_active: isActive },
+    });
     setSelectedIds(new Set());
     fetchProducts();
   };
@@ -338,6 +345,13 @@ const AdminProducts = () => {
         return;
       }
       saveRevision("product", editId, payload.name, payload);
+      await logAdminActivity({
+        action: "update",
+        entityType: "product",
+        entityId: editId,
+        summary: `Updated product "${payload.name}"`,
+        after: { name: payload.name, price: payload.price, stock_quantity: payload.stock_quantity, is_active: payload.is_active },
+      });
       toast({ title: "Product updated successfully" });
     } else {
       const { data, error } = await supabase.from("products").insert(payload).select().single();
@@ -349,6 +363,13 @@ const AdminProducts = () => {
       if (data) {
         targetProductId = data.id;
         saveRevision("product", data.id, payload.name, payload);
+        await logAdminActivity({
+          action: "create",
+          entityType: "product",
+          entityId: data.id,
+          summary: `Created product "${payload.name}"`,
+          after: { name: payload.name, price: payload.price, stock_quantity: payload.stock_quantity, is_active: payload.is_active },
+        });
       }
       toast({ title: "Product created successfully" });
     }
@@ -414,6 +435,12 @@ const AdminProducts = () => {
           title: "Product moved to Draft",
           description: "Hidden from the storefront while preserving active links. Click trash on the Draft row to permanently delete it.",
         });
+        await logAdminActivity({
+          action: "status_change",
+          entityType: "product",
+          entityId: deleteDialog.productId,
+          summary: `Deactivated referenced product "${deleteDialog.productName}" to Draft`,
+        });
         fetchProducts();
       }
       return;
@@ -436,6 +463,12 @@ const AdminProducts = () => {
         variant: "destructive",
       });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "product",
+        entityId: deleteDialog.productId,
+        summary: `Deleted product "${deleteDialog.productName}"`,
+      });
       toast({ title: "Product deleted permanently" });
       fetchProducts();
     }
@@ -496,8 +529,14 @@ const AdminProducts = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-heading font-bold text-foreground">Products</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-heading font-bold text-foreground">Individual Products</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Create single-SKU sellable products here. For multi-product combos &amp; value packs, use{" "}
+            <a href="/admin/bundles" className="text-secondary underline font-medium">Admin → Bundles</a>.
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={exportCSV}><Download className="mr-1 h-4 w-4" /> Export</Button>
           <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> Add Product</Button>
@@ -667,7 +706,13 @@ const AdminProducts = () => {
                 <Select value={form.category_id} onValueChange={(v) => setForm({ ...form, category_id: v })}>
                   <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>
                   <SelectContent>
-                    {categories.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                    {categories
+                      .filter((c) => c.slug !== "bundles")
+                      .map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -842,6 +887,10 @@ const AdminProducts = () => {
             gallery_urls: payload.gallery_urls || [],
             seo_title: payload.seo_title || "",
             seo_description: payload.seo_description || "",
+            weight_grams: String(payload.weight_grams ?? 200),
+            length_cm: String(payload.length_cm ?? 20),
+            width_cm: String(payload.width_cm ?? 10),
+            height_cm: String(payload.height_cm ?? 15),
           });
           toast({ title: "Restored product draft from revision" });
         }}

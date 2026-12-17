@@ -157,7 +157,7 @@ const BlogPost = () => {
           {post.image_url && (
             <img
               src={post.image_url}
-              alt={post.title}
+              alt={post.featured_image_alt || post.title}
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).style.display = "none";
               }}

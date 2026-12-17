@@ -7,32 +7,23 @@ import { useToast } from "@/hooks/use-toast";
 import { Image, Upload, Trash2, Copy, Check, Search, RefreshCw, Loader2, ExternalLink } from "lucide-react";
 import { format } from "date-fns";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
-interface StorageFile {
-  name: string;
-  id: string;
-  updated_at: string;
-  created_at: string;
-  last_accessed_at: string;
-  metadata: {
-    eTag: string;
-    size: number;
-    mimetype: string;
-    cacheControl: string;
-  };
-}
-
+const MEDIA_FOLDERS = ["uploads", "banners", "bundles", "categories", "blog"] as const;
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/avif"];
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const AdminMedia = () => {
-  const [files, setFiles] = useState<{ name: string; url: string; size: number; updated_at: string }[]>([]);
+  const [files, setFiles] = useState<{ path: string; folder: string; name: string; url: string; size: number; updated_at: string }[]>([]);
+  const [folderFilter, setFolderFilter] = useState<string>("all");
+  const [uploadFolder, setUploadFolder] = useState<string>("uploads");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [search, setSearch] = useState("");
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ path: string; name: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -40,28 +31,35 @@ const AdminMedia = () => {
   const fetchMedia = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.storage.from("product-images").list("uploads", {
-        limit: 100,
-        offset: 0,
-        sortBy: { column: "created_at", order: "desc" },
-      });
+      const results = await Promise.all(
+        MEDIA_FOLDERS.map(async (folder) => {
+          const { data, error } = await supabase.storage.from("product-images").list(folder, {
+            limit: 100,
+            offset: 0,
+            sortBy: { column: "created_at", order: "desc" },
+          });
+          if (error || !data) return [];
+          return data
+            .filter((f) => f.name && !f.name.endsWith("/"))
+            .map((f) => {
+              const path = `${folder}/${f.name}`;
+              const { data: pub } = supabase.storage.from("product-images").getPublicUrl(path);
+              return {
+                path,
+                folder,
+                name: f.name,
+                url: pub.publicUrl,
+                size: f.metadata?.size || 0,
+                updated_at: f.created_at || f.updated_at || new Date().toISOString(),
+              };
+            });
+        })
+      );
 
-      if (error) {
-        console.error("Fetch media error:", error);
-        toast({ title: "Failed to load media", description: error.message, variant: "destructive" });
-      } else if (data) {
-        const fileList = data.map((f) => {
-          const path = `uploads/${f.name}`;
-          const { data: pub } = supabase.storage.from("product-images").getPublicUrl(path);
-          return {
-            name: f.name,
-            url: pub.publicUrl,
-            size: f.metadata?.size || 0,
-            updated_at: f.created_at || f.updated_at || new Date().toISOString(),
-          };
-        });
-        setFiles(fileList);
-      }
+      const merged = results
+        .flat()
+        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+      setFiles(merged);
     } catch (e: any) {
       toast({ title: "Error loading media", description: e.message, variant: "destructive" });
     } finally {
@@ -86,7 +84,7 @@ const AdminMedia = () => {
     setUploading(true);
     try {
       const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-      const path = `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const path = `${uploadFolder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
       const { error } = await supabase.storage.from("product-images").upload(path, file, {
         upsert: false,
@@ -96,6 +94,12 @@ const AdminMedia = () => {
 
       if (error) throw error;
 
+      await logAdminActivity({
+        action: "create",
+        entityType: "media",
+        entityId: path,
+        summary: `Uploaded media asset to ${path}`,
+      });
       toast({ title: "Media uploaded successfully!" });
       fetchMedia();
     } catch (e: any) {
@@ -124,8 +128,14 @@ const AdminMedia = () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
     try {
-      const { error } = await supabase.storage.from("product-images").remove([`uploads/${deleteTarget}`]);
+      const { error } = await supabase.storage.from("product-images").remove([deleteTarget.path]);
       if (error) throw error;
+      await logAdminActivity({
+        action: "delete",
+        entityType: "media",
+        entityId: deleteTarget.path,
+        summary: `Deleted media asset ${deleteTarget.path}`,
+      });
       toast({ title: "Asset deleted" });
       setDeleteTarget(null);
       fetchMedia();
@@ -136,7 +146,11 @@ const AdminMedia = () => {
     }
   };
 
-  const filtered = files.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = files.filter(
+    (f) =>
+      (folderFilter === "all" || f.folder === folderFilter) &&
+      f.name.toLowerCase().includes(search.toLowerCase())
+  );
 
   return (
     <div className="space-y-6">
@@ -145,7 +159,32 @@ const AdminMedia = () => {
           <h2 className="text-2xl font-heading font-bold text-foreground">Media Asset Library</h2>
           <p className="text-xs text-muted-foreground mt-0.5">Manage uploaded images, product graphics, and banners.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={folderFilter} onValueChange={setFolderFilter}>
+            <SelectTrigger className="h-9 w-36 text-xs">
+              <SelectValue placeholder="Folder" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Folders</SelectItem>
+              {MEDIA_FOLDERS.map((folder) => (
+                <SelectItem key={folder} value={folder} className="capitalize">
+                  {folder}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={uploadFolder} onValueChange={setUploadFolder}>
+            <SelectTrigger className="h-9 w-36 text-xs">
+              <SelectValue placeholder="Upload to" />
+            </SelectTrigger>
+            <SelectContent>
+              {MEDIA_FOLDERS.map((folder) => (
+                <SelectItem key={folder} value={folder}>
+                  Upload: {folder}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button variant="outline" size="sm" onClick={fetchMedia} disabled={loading}>
             <RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>
@@ -207,7 +246,7 @@ const AdminMedia = () => {
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {filtered.map((file) => (
-            <Card key={file.name} className="overflow-hidden group hover:shadow-md transition-shadow flex flex-col">
+            <Card key={file.path} className="overflow-hidden group hover:shadow-md transition-shadow flex flex-col">
               <div className="aspect-square bg-muted relative overflow-hidden flex items-center justify-center">
                 <img
                   src={file.url}
@@ -232,7 +271,7 @@ const AdminMedia = () => {
                     <ExternalLink className="h-4 w-4" />
                   </a>
                   <button
-                    onClick={() => setDeleteTarget(file.name)}
+                    onClick={() => setDeleteTarget({ path: file.path, name: file.name })}
                     className="p-1.5 rounded-md bg-background/90 hover:bg-background text-destructive transition-colors"
                     title="Delete Image"
                   >
@@ -241,8 +280,8 @@ const AdminMedia = () => {
                 </div>
               </div>
               <div className="p-2.5 flex-1 flex flex-col justify-between text-xs">
-                <p className="font-mono text-[11px] truncate text-foreground" title={file.name}>
-                  {file.name}
+                <p className="font-mono text-[11px] truncate text-foreground" title={file.path}>
+                  {file.folder}/{file.name}
                 </p>
                 <div className="flex items-center justify-between text-[10px] text-muted-foreground mt-1">
                   <span>{(file.size / 1024).toFixed(0)} KB</span>
@@ -258,7 +297,7 @@ const AdminMedia = () => {
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title="Delete Media Asset"
-        description={`Are you sure you want to delete ${deleteTarget}? This file will be removed from Cloud Storage.`}
+        description={`Are you sure you want to delete ${deleteTarget?.path || ""}? This file will be removed from Cloud Storage.`}
         confirmText="Delete Asset"
         loading={isDeleting}
         onConfirm={confirmDeleteMedia}

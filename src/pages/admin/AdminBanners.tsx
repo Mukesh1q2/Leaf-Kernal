@@ -8,26 +8,62 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, Loader2, History } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, History, AlertTriangle } from "lucide-react";
 import ImageUpload from "@/components/admin/ImageUpload";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { saveRevision } from "@/lib/revisions";
 import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
+import { isValidNavigationUrl } from "@/lib/navigation";
+import { logAdminActivity } from "@/lib/adminActivityLog";
+import { getBannerEffectiveStatus, type BannerEffectiveStatus } from "@/lib/bannerStatus";
 
 const emptyForm = {
-  title: "", subtitle: "", image_url: "", cta_text: "Shop Now", cta_link: "/shop",
-  bg_color: "#1A4D2E", position: "hero", sort_order: "0", is_active: true,
-  starts_at: "", ends_at: "",
+  title: "",
+  subtitle: "",
+  image_url: "",
+  cta_text: "Shop Now",
+  cta_link: "/shop",
+  bg_color: "#1A4D2E",
+  position: "hero",
+  sort_order: "0",
+  is_active: true,
+  starts_at: "",
+  ends_at: "",
 };
+
+const SLOT_GUIDANCE: Record<string, { label: string; dimensions: string; aspect: string }> = {
+  hero: {
+    label: "Hero Carousel (Homepage)",
+    dimensions: "1920 × 800 px",
+    aspect: "12:5 / 16:7 landscape (auto-scales to min-h-[500px])",
+  },
+  promo: {
+    label: "Promo Banner (Shop & Catalog)",
+    dimensions: "1200 × 360 px",
+    aspect: "Wide horizontal banner (10:3)",
+  },
+};
+
+const STOREFRONT_ROUTES = [
+  { label: "All Products (/shop)", value: "/shop" },
+  { label: "Combos & Bundles (/bundles)", value: "/bundles" },
+  { label: "Wellness Quiz (/quiz)", value: "/quiz" },
+  { label: "Journal / Blog (/blog)", value: "/blog" },
+  { label: "Track Order (/track)", value: "/track" },
+  { label: "About Us (/about)", value: "/about" },
+];
 
 const AdminBanners = () => {
   const [banners, setBanners] = useState<any[]>([]);
+  const [products, setProducts] = useState<Array<{ id: string; name: string; slug: string; is_active: boolean | null }>>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [ctaType, setCtaType] = useState<"page" | "product" | "external">("page");
   const [saving, setSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<{ open: boolean; bannerId: string | null; bannerTitle: string }>({
@@ -37,33 +73,57 @@ const AdminBanners = () => {
   });
   const { toast } = useToast();
 
-  const fetch = async () => {
-    const { data, error } = await supabase.from("banners").select("*").order("sort_order");
+  const loadBannersAndProducts = async () => {
+    const [{ data, error }, { data: prodData }] = await Promise.all([
+      supabase
+        .from("banners")
+        .select("*")
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: false }),
+      supabase.from("products").select("id, name, slug, is_active").order("name"),
+    ]);
     if (error) {
       toast({ title: "Failed to load banners", description: error.message, variant: "destructive" });
     } else {
       setBanners(data || []);
     }
+    setProducts(prodData || []);
   };
 
-  useEffect(() => { fetch(); }, []);
+  useEffect(() => {
+    void loadBannersAndProducts();
+  }, []);
 
-  const openNew = () => { setEditId(null); setForm(emptyForm); setDialogOpen(true); };
+  const detectCtaType = (url: string): "page" | "product" | "external" => {
+    if (/^https?:\/\//i.test(url)) return "external";
+    if (url.startsWith("/product/")) return "product";
+    return "page";
+  };
+
+  const openNew = () => {
+    setEditId(null);
+    setForm(emptyForm);
+    setCtaType("page");
+    setDialogOpen(true);
+  };
+
   const openEdit = (b: any) => {
+    const link = b.cta_link || "/shop";
     setEditId(b.id);
     setForm({
       title: b.title,
       subtitle: b.subtitle || "",
       image_url: b.image_url || "",
       cta_text: b.cta_text || "Shop Now",
-      cta_link: b.cta_link || "/shop",
+      cta_link: link,
       bg_color: b.bg_color || "#1A4D2E",
-      position: b.position,
+      position: b.position === "announcement" || b.position === "popup" ? "hero" : b.position,
       sort_order: String(b.sort_order || 0),
       is_active: b.is_active ?? true,
       starts_at: toDateTimeLocalInput(b.starts_at),
       ends_at: toDateTimeLocalInput(b.ends_at),
     });
+    setCtaType(detectCtaType(link));
     setDialogOpen(true);
   };
 
@@ -73,8 +133,12 @@ const AdminBanners = () => {
       return;
     }
     const ctaLink = form.cta_link.trim() || "/shop";
-    if (!ctaLink.startsWith("/") && !ctaLink.startsWith("http")) {
-      toast({ title: "Invalid link", description: "CTA link must start with '/' or 'https://'.", variant: "destructive" });
+    if (!isValidNavigationUrl(ctaLink)) {
+      toast({
+        title: "Invalid link URL",
+        description: "CTA link must start with '/' (e.g. /shop) or 'https://'.",
+        variant: "destructive",
+      });
       return;
     }
 
@@ -94,6 +158,7 @@ const AdminBanners = () => {
     }
 
     const sortOrder = parseInt(form.sort_order, 10);
+    const cleanSortOrder = isNaN(sortOrder) ? 0 : sortOrder;
     setSaving(true);
 
     const payload = {
@@ -103,8 +168,8 @@ const AdminBanners = () => {
       cta_text: form.cta_text.trim() || "Shop Now",
       cta_link: ctaLink,
       bg_color: form.bg_color || "#1A4D2E",
-      position: form.position,
-      sort_order: isNaN(sortOrder) ? 0 : sortOrder,
+      position: form.position === "promo" ? "promo" : "hero",
+      sort_order: cleanSortOrder,
       is_active: form.is_active,
       starts_at: startsAtIso,
       ends_at: endsAtIso,
@@ -118,6 +183,13 @@ const AdminBanners = () => {
         return;
       }
       saveRevision("banner", editId, payload.title, payload);
+      await logAdminActivity({
+        action: "update",
+        entityType: "banner",
+        entityId: editId,
+        summary: `Updated banner "${payload.title}" (${payload.position})`,
+        after: { title: payload.title, position: payload.position, is_active: payload.is_active },
+      });
       toast({ title: "Banner updated successfully" });
     } else {
       const { data: created, error } = await supabase.from("banners").insert(payload).select().single();
@@ -126,13 +198,22 @@ const AdminBanners = () => {
         toast({ title: "Failed to create banner", description: error.message, variant: "destructive" });
         return;
       }
-      if (created) saveRevision("banner", created.id, payload.title, payload);
+      if (created) {
+        saveRevision("banner", created.id, payload.title, payload);
+        await logAdminActivity({
+          action: "create",
+          entityType: "banner",
+          entityId: created.id,
+          summary: `Created banner "${payload.title}" (${payload.position})`,
+          after: { title: payload.title, position: payload.position, is_active: payload.is_active },
+        });
+      }
       toast({ title: "Banner created successfully" });
     }
 
     setSaving(false);
     setDialogOpen(false);
-    fetch();
+    void loadBannersAndProducts();
   };
 
   const promptDeleteBanner = (b: any) => {
@@ -149,26 +230,65 @@ const AdminBanners = () => {
 
     const { error } = await supabase.from("banners").delete().eq("id", deleteDialog.bannerId);
     setIsDeleting(false);
-    setDeleteDialog(prev => ({ ...prev, open: false }));
+    setDeleteDialog((prev) => ({ ...prev, open: false }));
 
     if (error) {
       toast({ title: "Failed to delete banner", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "banner",
+        entityId: deleteDialog.bannerId,
+        summary: `Deleted banner "${deleteDialog.bannerTitle}"`,
+      });
       toast({ title: "Banner deleted successfully" });
-      fetch();
+      void loadBannersAndProducts();
     }
   };
 
-  const positionLabels: Record<string, string> = { hero: "Hero Carousel", announcement: "Announcement Bar", popup: "Popup", promo: "Promo Banner" };
+  const positionLabels: Record<string, string> = {
+    hero: "Hero Carousel",
+    announcement: "Legacy Announcement (Unused)",
+    popup: "Legacy Popup (Unused)",
+    promo: "Promo Banner",
+  };
+
+  const statusStyles: Record<BannerEffectiveStatus, { label: string; cls: string }> = {
+    Live: { label: "Live", cls: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+    Scheduled: { label: "Scheduled", cls: "bg-blue-100 text-blue-800 border-blue-200" },
+    Expired: { label: "Expired", cls: "bg-amber-100 text-amber-800 border-amber-200" },
+    Inactive: { label: "Inactive", cls: "bg-muted text-muted-foreground border-border" },
+  };
+
+  const activeGuidance = SLOT_GUIDANCE[form.position] || SLOT_GUIDANCE.hero;
+  const linkedProductSlug = form.cta_link.startsWith("/product/") ? form.cta_link.replace("/product/", "") : "";
+  const matchedProduct = linkedProductSlug ? products.find((p) => p.slug === linkedProductSlug) : null;
+  const productTargetWarning =
+    linkedProductSlug && !matchedProduct
+      ? "Linked product slug no longer matches any product."
+      : matchedProduct && matchedProduct.is_active === false
+        ? `Linked product "${matchedProduct.name}" is currently Draft/Inactive.`
+        : null;
+
+  const liveHeroCount = banners.filter((b) => b.position === "hero" && getBannerEffectiveStatus(b) === "Live").length;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-heading font-bold text-foreground">Banners & Promotions</h2>
-        <Button onClick={openNew}><Plus className="mr-2 h-4 w-4" /> Add Banner</Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-heading font-bold text-foreground">Banners &amp; Promotions</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Currently live on storefront Hero: <strong>{liveHeroCount}</strong> banner(s). Top announcement strips are managed in{" "}
+            <a href="/admin/announcements" className="text-secondary underline font-medium">Admin → Announcements</a>.
+          </p>
+        </div>
+        <Button onClick={openNew}>
+          <Plus className="mr-2 h-4 w-4" /> Add Banner
+        </Button>
       </div>
+
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -176,31 +296,72 @@ const AdminBanners = () => {
                 <TableHead>Position</TableHead>
                 <TableHead>CTA</TableHead>
                 <TableHead>Order</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Effective State</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {banners.length === 0 && (
-                <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No banners yet</TableCell></TableRow>
-              )}
-              {banners.map((b) => (
-                <TableRow key={b.id}>
-                  <TableCell className="font-medium">{b.title}</TableCell>
-                  <TableCell><span className="text-xs bg-muted px-2 py-0.5 rounded">{positionLabels[b.position] || b.position}</span></TableCell>
-                  <TableCell className="text-sm">{b.cta_text} → {b.cta_link}</TableCell>
-                  <TableCell>{b.sort_order}</TableCell>
-                  <TableCell>
-                    <span className={`text-xs font-medium px-2 py-1 rounded-full ${b.is_active ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"}`}>
-                      {b.is_active ? "Active" : "Inactive"}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" onClick={() => openEdit(b)}><Pencil className="h-4 w-4" /></Button>
-                    <Button variant="ghost" size="icon" onClick={() => promptDeleteBanner(b)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    No banners yet — default Store Settings hero will appear on the homepage.
                   </TableCell>
                 </TableRow>
-              ))}
+              )}
+              {banners.map((b) => {
+                const eff = getBannerEffectiveStatus(b);
+                const pill = statusStyles[eff];
+                const expiredWhileActive = eff === "Expired" && b.is_active;
+                return (
+                  <TableRow key={b.id}>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-2">
+                        {b.image_url && (
+                          <img src={b.image_url} alt={b.title} className="w-12 h-7 object-cover rounded border" />
+                        )}
+                        <div>
+                          <div>{b.title}</div>
+                          {b.ends_at && (
+                            <div className="text-[11px] text-muted-foreground">
+                              Ends: {new Date(b.ends_at).toLocaleString("en-IN")}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-xs bg-muted px-2 py-0.5 rounded">{positionLabels[b.position] || b.position}</span>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {b.cta_text} → <span className="font-mono">{b.cta_link}</span>
+                    </TableCell>
+                    <TableCell>{b.sort_order}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant="outline" className={pill.cls}>
+                          {pill.label}
+                        </Badge>
+                        {expiredWhileActive && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] text-amber-700"
+                            title="Banner is toggled Active but end schedule has passed, so it is hidden from the storefront."
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" /> Active flag past end date
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button variant="ghost" size="icon" onClick={() => openEdit(b)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" onClick={() => promptDeleteBanner(b)}>
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>
@@ -217,39 +378,152 @@ const AdminBanners = () => {
             )}
           </DialogHeader>
           <div className="space-y-4">
-            <div><Label>Title</Label><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Summer Wellness Sale" /></div>
-            <div><Label>Subtitle</Label><Input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="Get up to 25% off on Ashwagandha & Moringa" /></div>
             <div>
-              <Label>Position</Label>
+              <Label>Title *</Label>
+              <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Summer Wellness Sale" />
+            </div>
+            <div>
+              <Label>Subtitle</Label>
+              <Input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="Get up to 25% off on Ashwagandha & Moringa" />
+            </div>
+            <div>
+              <Label>Slot Position</Label>
               <Select value={form.position} onValueChange={(v) => setForm({ ...form, position: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="hero">Hero Carousel (Homepage)</SelectItem>
-                  <SelectItem value="promo">Promo Banner (Shop & Catalog)</SelectItem>
-                  <SelectItem value="announcement">Announcement Slot (Prefer Announcements Page)</SelectItem>
-                  <SelectItem value="popup">Popup Slot (Legacy)</SelectItem>
+                  <SelectItem value="promo">Promo Banner (Shop &amp; Catalog)</SelectItem>
                 </SelectContent>
               </Select>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Recommended: <strong>{activeGuidance.dimensions}</strong> — {activeGuidance.aspect}.
+              </p>
             </div>
-            <div><Label>Image</Label><ImageUpload value={form.image_url} onChange={(url) => setForm({ ...form, image_url: url })} folder="banners" /></div>
+            <div>
+              <Label>Image</Label>
+              <ImageUpload value={form.image_url} onChange={(url) => setForm({ ...form, image_url: url })} folder="banners" />
+              {form.image_url && (
+                <div className="mt-2 rounded-lg overflow-hidden border relative aspect-[12/5] bg-muted">
+                  <img src={form.image_url} alt="Banner crop preview" className="w-full h-full object-cover" />
+                  <span className="absolute bottom-1.5 right-2 text-[10px] bg-black/65 text-white px-2 py-0.5 rounded">
+                    Desktop Crop Preview
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 border rounded-lg p-3 bg-muted/20">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>CTA Button Text</Label>
+                  <Input value={form.cta_text} onChange={(e) => setForm({ ...form, cta_text: e.target.value })} placeholder="Shop Now" />
+                </div>
+                <div>
+                  <Label>Target Type</Label>
+                  <Select
+                    value={ctaType}
+                    onValueChange={(v: "page" | "product" | "external") => {
+                      setCtaType(v);
+                      if (v === "page" && !form.cta_link.startsWith("/")) setForm({ ...form, cta_link: "/shop" });
+                      if (v === "external" && !form.cta_link.startsWith("http")) setForm({ ...form, cta_link: "https://" });
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="page">Storefront Page</SelectItem>
+                      <SelectItem value="product">Specific Product</SelectItem>
+                      <SelectItem value="external">External URL</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {ctaType === "page" && (
+                <div>
+                  <Label>Select Page / Route</Label>
+                  <Select value={form.cta_link} onValueChange={(v) => setForm({ ...form, cta_link: v })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Choose route..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {STOREFRONT_ROUTES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {ctaType === "product" && (
+                <div>
+                  <Label>Select Product</Label>
+                  <Select
+                    value={form.cta_link}
+                    onValueChange={(v) => setForm({ ...form, cta_link: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select target product..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {products.map((p) => (
+                        <SelectItem key={p.id} value={`/product/${p.slug}`}>
+                          {p.name} {p.is_active === false ? "(Inactive)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div>
+                <Label>CTA Link URL</Label>
+                <Input value={form.cta_link} onChange={(e) => setForm({ ...form, cta_link: e.target.value })} placeholder="/shop" className="font-mono text-xs" />
+                {productTargetWarning && (
+                  <p className="text-xs text-amber-700 mt-1">{productTargetWarning}</p>
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
-              <div><Label>CTA Text</Label><Input value={form.cta_text} onChange={(e) => setForm({ ...form, cta_text: e.target.value })} placeholder="Shop Now" /></div>
-              <div><Label>CTA Link</Label><Input value={form.cta_link} onChange={(e) => setForm({ ...form, cta_link: e.target.value })} placeholder="/shop" /></div>
+              <div>
+                <Label>Tint / Fallback Background</Label>
+                <Input type="color" value={form.bg_color} onChange={(e) => setForm({ ...form, bg_color: e.target.value })} className="h-10 p-1" />
+              </div>
+              <div>
+                <Label>Sort Order (lower appears first)</Label>
+                <Input type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <div><Label>Background Color</Label><Input type="color" value={form.bg_color} onChange={(e) => setForm({ ...form, bg_color: e.target.value })} className="h-10 p-1" /></div>
-              <div><Label>Sort Order</Label><Input type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} /></div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div><Label>Start Date (optional)</Label><Input type="datetime-local" value={form.starts_at} onChange={(e) => setForm({ ...form, starts_at: e.target.value })} /></div>
-              <div><Label>End Date (optional)</Label><Input type="datetime-local" value={form.ends_at} onChange={(e) => setForm({ ...form, ends_at: e.target.value })} /></div>
+              <div>
+                <Label>Start Date (optional)</Label>
+                <Input type="datetime-local" value={form.starts_at} onChange={(e) => setForm({ ...form, starts_at: e.target.value })} />
+              </div>
+              <div>
+                <Label>End Date (optional)</Label>
+                <Input type="datetime-local" value={form.ends_at} onChange={(e) => setForm({ ...form, ends_at: e.target.value })} />
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <Switch checked={form.is_active} onCheckedChange={(v) => setForm({ ...form, is_active: v })} />
               <Label>Active</Label>
             </div>
             <Button onClick={save} disabled={saving} className="w-full">
-              {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</> : editId ? "Update Banner" : "Create Banner"}
+              {saving ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...
+                </>
+              ) : editId ? (
+                "Update Banner"
+              ) : (
+                "Create Banner"
+              )}
             </Button>
           </div>
         </DialogContent>
@@ -269,22 +543,24 @@ const AdminBanners = () => {
             cta_link: payload.cta_link || "/shop",
             bg_color: payload.bg_color || "#1A4D2E",
             position: payload.position || "hero",
-            sort_order: String(payload.sort_order ?? 0),
+            sort_order: String(payload.sort_order || 0),
             is_active: payload.is_active ?? true,
             starts_at: toDateTimeLocalInput(payload.starts_at),
             ends_at: toDateTimeLocalInput(payload.ends_at),
           });
+          setCtaType(detectCtaType(payload.cta_link || "/shop"));
           toast({ title: "Restored banner draft from revision" });
         }}
       />
 
       <ConfirmDialog
         open={deleteDialog.open}
-        onOpenChange={(open) => setDeleteDialog(prev => ({ ...prev, open }))}
+        onOpenChange={(open) => setDeleteDialog((prev) => ({ ...prev, open }))}
         title="Delete Banner"
-        description={`Are you sure you want to delete banner "${deleteDialog.bannerTitle}"? This action cannot be undone.`}
-        confirmText="Delete Banner"
-        loading={isDeleting}
+        description={`Are you sure you want to delete banner "${deleteDialog.bannerTitle}"?`}
+        confirmLabel="Delete"
+        variant="destructive"
+        isLoading={isDeleting}
         onConfirm={confirmDeleteBanner}
       />
     </div>

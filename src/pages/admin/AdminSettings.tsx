@@ -7,18 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Save, SlidersHorizontal, Loader2 } from "lucide-react";
+import { Save, SlidersHorizontal, Loader2, ArrowUp, ArrowDown, X } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCmsAuth } from "@/components/admin/AdminLayout";
 import { Link } from "react-router-dom";
 import { clearStoreSettingsCache } from "@/hooks/useStoreSettings";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
 const AdminSettings = () => {
   const { isMaster } = useCmsAuth();
   const [settings, setSettings] = useState<Record<string, string>>({});
+  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; name: string; is_active: boolean | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [detectingWarehouse, setDetectingWarehouse] = useState(false);
@@ -26,7 +29,14 @@ const AdminSettings = () => {
 
   useEffect(() => {
     const load = async () => {
-      const { data, error } = await supabase.from("site_settings").select("key, value");
+      const [{ data, error }, { data: prodRows }] = await Promise.all([
+        supabase.from("site_settings").select("key, value"),
+        supabase
+          .from("products")
+          .select("id, name, is_active, category:categories(slug, is_active)")
+          .eq("is_active", true)
+          .order("name"),
+      ]);
       if (error) {
         toast({ title: "Failed to load settings", description: error.message, variant: "destructive" });
       } else {
@@ -34,10 +44,26 @@ const AdminSettings = () => {
         (data || []).forEach(row => { map[row.key] = row.value || ""; });
         setSettings(map);
       }
+      setCatalogProducts(
+        (prodRows || []).filter((p: any) => !p.category || (p.category.slug !== "bundles" && p.category.is_active !== false))
+      );
       setLoading(false);
     };
     load();
   }, []);
+
+  const parseProductIds = (key: string): string[] => {
+    try {
+      const parsed = JSON.parse(settings[key] || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const updateProductIds = (key: string, nextIds: string[]) => {
+    update(key, JSON.stringify(nextIds));
+  };
 
   const update = (key: string, value: string) => {
     setSettings(prev => ({ ...prev, [key]: value }));
@@ -78,8 +104,24 @@ const AdminSettings = () => {
       }
     }
 
+    if (settings.gstin && !GSTIN_RE.test(settings.gstin.trim().toUpperCase())) {
+      toast({
+        title: "Invalid GSTIN format",
+        description: "Expected 15-character Indian GSTIN (e.g. 07AANFL1400G1ZO).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const normalizedPayload: Record<string, string> = { ...settings };
+    if (normalizedPayload.gstin) {
+      const cleanGstin = normalizedPayload.gstin.trim().toUpperCase();
+      normalizedPayload.gstin = cleanGstin;
+      normalizedPayload.company_gstin = cleanGstin;
+    }
+
     setSaving(true);
-    const promises = Object.entries(settings).map(([key, value]) =>
+    const promises = Object.entries(normalizedPayload).map(([key, value]) =>
       supabase.from("site_settings").upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" })
     );
 
@@ -96,7 +138,18 @@ const AdminSettings = () => {
       return;
     }
 
+    setSettings(normalizedPayload);
     clearStoreSettingsCache();
+    await logAdminActivity({
+      action: "update",
+      entityType: "site_settings",
+      summary: "Updated store, GSTIN, shipping, and homepage collection settings",
+      after: {
+        gstin: normalizedPayload.gstin,
+        home_best_sellers_mode: normalizedPayload.home_best_sellers_mode || "auto",
+        home_trending_mode: normalizedPayload.home_trending_mode || "auto",
+      },
+    });
     toast({ title: "Settings saved successfully!" });
   };
 
@@ -155,7 +208,7 @@ const AdminSettings = () => {
               <div><Label>Registered Business Address</Label><Textarea value={settings.business_address || ""} onChange={(e) => update("business_address", e.target.value)} rows={2} /></div>
               <div className="grid grid-cols-2 gap-4">
                 <div><Label>FSSAI License Number</Label><Input value={settings.fssai_number || ""} onChange={(e) => update("fssai_number", e.target.value)} /></div>
-                <div><Label>GSTIN</Label><Input value={settings.gstin || ""} onChange={(e) => update("gstin", e.target.value)} /></div>
+                <div><Label>GSTIN (15-character)</Label><Input value={settings.gstin || ""} onChange={(e) => update("gstin", e.target.value.toUpperCase())} placeholder="07AANFL1400G1ZO" maxLength={15} className="font-mono uppercase" /></div>
               </div>
               <div className="flex items-center gap-4">
                 <label className="flex items-center gap-2 text-sm">
@@ -186,6 +239,195 @@ const AdminSettings = () => {
               </div>
             </CardContent>
           </Card>
+
+          {(
+            [
+              {
+                label: "Our Best Sellers",
+                prefix: "home_best_sellers",
+                idsKey: "home_best_sellers_product_ids",
+                hasEyebrow: true,
+                autoDesc: "Featured active products ranked by review count",
+              },
+              {
+                label: "Trending Now",
+                prefix: "home_trending",
+                idsKey: "home_trending_product_ids",
+                hasEyebrow: false,
+                autoDesc: "14-day shopper views/add-to-cart/purchase ranking",
+              },
+            ] as const
+          ).map((col) => {
+            const selectedIds = parseProductIds(col.idsKey);
+            const availableToAdd = catalogProducts.filter((p) => !selectedIds.includes(p.id));
+            return (
+              <Card key={col.prefix}>
+                <CardHeader className="flex flex-row items-center justify-between gap-4">
+                  <div>
+                    <CardTitle className="text-sm">{col.label} Section</CardTitle>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Control storefront visibility, heading copy, ranking mode, item limit, and manual product ordering.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-medium">
+                    <Switch
+                      checked={settings[`${col.prefix}_enabled`] !== "false"}
+                      onCheckedChange={(v) => update(`${col.prefix}_enabled`, v ? "true" : "false")}
+                    />
+                    Enabled
+                  </label>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {col.hasEyebrow && (
+                      <div>
+                        <Label>Eyebrow Label</Label>
+                        <Input
+                          value={settings[`${col.prefix}_eyebrow`] ?? ""}
+                          onChange={(e) => update(`${col.prefix}_eyebrow`, e.target.value)}
+                          placeholder="Customer Favorites"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <Label>Section Title</Label>
+                      <Input
+                        value={settings[`${col.prefix}_title`] ?? ""}
+                        onChange={(e) => update(`${col.prefix}_title`, e.target.value)}
+                        placeholder={col.label}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <Label>Subtitle / Copy</Label>
+                    <Input
+                      value={settings[`${col.prefix}_subtitle`] ?? ""}
+                      onChange={(e) => update(`${col.prefix}_subtitle`, e.target.value)}
+                      placeholder="Optional supporting copy"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <Label>Selection / Ranking Mode</Label>
+                      <Select
+                        value={settings[`${col.prefix}_mode`] === "manual" ? "manual" : "auto"}
+                        onValueChange={(v) => update(`${col.prefix}_mode`, v)}
+                      >
+                        <SelectTrigger className="mt-1">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">Automatic ({col.autoDesc})</SelectItem>
+                          <SelectItem value="manual">Manual Curated Product List</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Max Items Displayed (1–12)</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={settings[`${col.prefix}_limit`] || "8"}
+                        onChange={(e) => update(`${col.prefix}_limit`, e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {settings[`${col.prefix}_mode`] === "manual" && (
+                    <div className="space-y-2 rounded-lg border p-3 bg-muted/20">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <Label className="text-xs font-semibold">Ordered Products ({selectedIds.length})</Label>
+                        {availableToAdd.length > 0 && (
+                          <Select
+                            value=""
+                            onValueChange={(pid) => {
+                              if (pid && !selectedIds.includes(pid)) {
+                                updateProductIds(col.idsKey, [...selectedIds, pid]);
+                              }
+                            }}
+                          >
+                            <SelectTrigger className="w-60 h-8 text-xs">
+                              <SelectValue placeholder="+ Add product to collection..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableToAdd.map((p) => (
+                                <SelectItem key={p.id} value={p.id}>
+                                  {p.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </div>
+                      {selectedIds.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          No products manually selected yet. Until you add items here, the section falls back to top featured/rated items (max 4).
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {selectedIds.map((id, idx) => {
+                            const prod = catalogProducts.find((p) => p.id === id);
+                            return (
+                              <li key={id} className="flex items-center justify-between gap-2 bg-background border rounded px-2.5 py-1.5 text-xs">
+                                <span className="font-medium truncate">
+                                  {idx + 1}. {prod?.name || id.slice(0, 8)}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    disabled={idx === 0}
+                                    onClick={() => {
+                                      const copy = [...selectedIds];
+                                      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                      updateProductIds(col.idsKey, copy);
+                                    }}
+                                  >
+                                    <ArrowUp className="h-3 w-3" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    disabled={idx === selectedIds.length - 1}
+                                    onClick={() => {
+                                      const copy = [...selectedIds];
+                                      [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                                      updateProductIds(col.idsKey, copy);
+                                    }}
+                                  >
+                                    <ArrowDown className="h-3 w-3" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6 text-destructive"
+                                    onClick={() =>
+                                      updateProductIds(
+                                        col.idsKey,
+                                        selectedIds.filter((item) => item !== id)
+                                      )
+                                    }
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
         </TabsContent>
 
         <TabsContent value="seo" className="space-y-4 mt-4">

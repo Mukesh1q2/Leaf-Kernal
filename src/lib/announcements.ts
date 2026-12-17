@@ -439,9 +439,25 @@ export async function fetchAnnouncementDisplaySettings(): Promise<{
 
 export async function saveAnnouncementDisplaySettings(
   displayMode: AnnouncementDisplayMode,
-  rotationSeconds: number
+  rotationSeconds: number,
+  freeShippingThreshold?: number
 ): Promise<{ success: boolean; error?: string }> {
   const safeSeconds = Math.min(30, Math.max(3, Math.round(rotationSeconds || 6)));
+  const { error: rpcError } = await (supabase.rpc as any)("save_announcement_display_settings", {
+    p_display_mode: displayMode,
+    p_rotation_seconds: safeSeconds,
+    p_free_shipping_threshold:
+      freeShippingThreshold != null && Number.isFinite(freeShippingThreshold)
+        ? freeShippingThreshold
+        : null,
+  });
+
+  if (!rpcError) {
+    clearStoreSettingsCache();
+    return { success: true };
+  }
+
+  // Fallback for environments where the new migration is not yet applied
   const nowIso = new Date().toISOString();
   const { error: err1 } = await supabase.from("site_settings").upsert(
     { key: DISPLAY_MODE_KEY, value: displayMode, updated_at: nowIso },
@@ -669,17 +685,24 @@ export async function saveAnnouncementInCms(
   // so drafts, disabled configs, or future campaigns never alter checkout shipping fees.
   if (isAnnouncementScheduledAndActive(saved) && saved.free_shipping_threshold != null) {
     try {
-      await supabase.from("site_settings").upsert(
-        {
-          key: SHIPPING_KEY,
-          value: String(saved.free_shipping_threshold),
-          updated_at: nowIso,
-        },
-        { onConflict: "key" }
-      );
+      const { error: syncRpcError } = await (supabase.rpc as any)("save_announcement_display_settings", {
+        p_display_mode: null,
+        p_rotation_seconds: null,
+        p_free_shipping_threshold: saved.free_shipping_threshold,
+      });
+      if (syncRpcError) {
+        await supabase.from("site_settings").upsert(
+          {
+            key: SHIPPING_KEY,
+            value: String(saved.free_shipping_threshold),
+            updated_at: nowIso,
+          },
+          { onConflict: "key" }
+        );
+      }
       clearStoreSettingsCache();
     } catch {
-      // Non-admin editors may not write site_settings; keep announcements save successful
+      // Keep announcement save successful even if global threshold sync fails
     }
   }
 

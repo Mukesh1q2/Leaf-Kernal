@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const emptyForm = { question: "", answer: "", category: "General", sort_order: "0", is_active: true };
 
@@ -86,14 +87,26 @@ const AdminFAQs = () => {
         toast({ title: "Failed to update FAQ", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "update",
+        entityType: "faq",
+        entityId: editId,
+        summary: `Updated FAQ "${payload.question.slice(0, 60)}"`,
+      });
       toast({ title: "FAQ updated successfully" });
     } else {
-      const { error } = await supabase.from("faqs").insert(payload);
+      const { data: inserted, error } = await supabase.from("faqs").insert(payload).select("id").maybeSingle();
       if (error) {
         setSaving(false);
         toast({ title: "Failed to create FAQ", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "create",
+        entityType: "faq",
+        entityId: inserted?.id || null,
+        summary: `Created FAQ "${payload.question.slice(0, 60)}"`,
+      });
       toast({ title: "FAQ created successfully" });
     }
 
@@ -107,6 +120,12 @@ const AdminFAQs = () => {
     if (error) {
       toast({ title: "Failed to update status", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "status_change",
+        entityType: "faq",
+        entityId: id,
+        summary: !current ? "Activated FAQ" : "Deactivated FAQ",
+      });
       toast({ title: !current ? "FAQ activated" : "FAQ deactivated" });
       fetchFaqs();
     }
@@ -131,6 +150,12 @@ const AdminFAQs = () => {
     if (error) {
       toast({ title: "Failed to delete FAQ", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "faq",
+        entityId: deleteDialog.faqId,
+        summary: `Deleted FAQ "${deleteDialog.question.slice(0, 60)}"`,
+      });
       toast({ title: "FAQ deleted successfully" });
       fetchFaqs();
     }

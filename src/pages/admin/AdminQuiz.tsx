@@ -22,6 +22,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { AdminErrorBanner } from "@/components/admin/AdminListStatus";
+import { Switch } from "@/components/ui/switch";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 import {
   DEFAULT_QUIZ_CONFIG,
   validateQuizConfig,
@@ -115,6 +117,13 @@ const AdminQuiz = () => {
       return null;
     }
     setDraftVersionId(res.data.id);
+    await logAdminActivity({
+      action: draftVersionId ? "update" : "create",
+      entityType: "quiz_version",
+      entityId: res.data.id,
+      summary: `Saved Wellness Quiz draft v${res.data.version_number}`,
+      after: { version_number: res.data.version_number, steps: draftConfig.steps.length },
+    });
     toast({ title: "Quiz Draft Saved", description: "You can preview the draft before publishing." });
     await loadAll();
     return res.data as QuizVersionRecord;
@@ -137,14 +146,9 @@ const AdminQuiz = () => {
       return;
     }
 
-    // Archive currently published version, then publish this draft
-    await (supabase.from("quiz_versions" as any) as any)
-      .update({ status: "archived" })
-      .eq("status", "published");
-
-    const { error } = await (supabase.from("quiz_versions" as any) as any)
-      .update({ status: "published", published_at: new Date().toISOString() })
-      .eq("id", saved.id);
+    const { error } = await (supabase.rpc as any)("publish_quiz_version", {
+      p_version_id: saved.id,
+    });
 
     setPublishing(false);
     if (error) {
@@ -152,6 +156,13 @@ const AdminQuiz = () => {
       return;
     }
 
+    await logAdminActivity({
+      action: "publish",
+      entityType: "quiz_version",
+      entityId: saved.id,
+      summary: `Published Wellness Quiz v${saved.version_number}`,
+      after: { version_number: saved.version_number, status: "published" },
+    });
     toast({ title: "Quiz Published Live!", description: `Version v${saved.version_number} is now live.` });
     await loadAll();
   };
@@ -168,13 +179,10 @@ const AdminQuiz = () => {
     }
 
     setPublishing(true);
-    await (supabase.from("quiz_versions" as any) as any)
-      .update({ status: "archived" })
-      .eq("status", "published");
-
-    const { error } = await (supabase.from("quiz_versions" as any) as any)
-      .update({ status: "published", published_at: new Date().toISOString() })
-      .eq("id", ver.id);
+    const { error } = await (supabase.rpc as any)("rollback_quiz_version", {
+      p_version_id: ver.id,
+      p_discard_draft: false,
+    });
 
     setPublishing(false);
     if (error) {
@@ -182,6 +190,13 @@ const AdminQuiz = () => {
       return;
     }
 
+    await logAdminActivity({
+      action: "rollback",
+      entityType: "quiz_version",
+      entityId: ver.id,
+      summary: `Rolled back Wellness Quiz to v${ver.version_number}`,
+      after: { version_number: ver.version_number, status: "published" },
+    });
     toast({ title: `Rolled back to v${ver.version_number}` });
     await loadAll();
   };
@@ -370,7 +385,15 @@ const AdminQuiz = () => {
                   <code className="bg-muted px-1 rounded">{step.key}</code>
                 </CardDescription>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Switch
+                    checked={step.enabled !== false}
+                    onCheckedChange={(checked) => updateStep(sIdx, { enabled: checked })}
+                    aria-label={`Toggle step ${step.title || step.id}`}
+                  />
+                  <span>{step.enabled !== false ? "Active" : "Disabled"}</span>
+                </div>
                 <Button variant="ghost" size="icon" disabled={sIdx === 0} onClick={() => moveStep(sIdx, -1)}>
                   <ArrowUp className="h-4 w-4" />
                 </Button>

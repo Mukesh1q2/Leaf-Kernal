@@ -48,8 +48,8 @@ const GSTInvoice = ({ order, items, onClose }: InvoiceProps) => {
           if (map.get("company_address")) setCompanyAddress(String(map.get("company_address")));
           else if (map.get("business_address")) setCompanyAddress(String(map.get("business_address")));
 
-          if (map.get("company_gstin")) setCompanyGstin(String(map.get("company_gstin")));
-          else if (map.get("gstin")) setCompanyGstin(String(map.get("gstin")));
+          if (map.get("gstin")) setCompanyGstin(String(map.get("gstin")));
+          else if (map.get("company_gstin")) setCompanyGstin(String(map.get("company_gstin")));
 
           const pctRaw = map.get("gst_rate_pct");
           if (pctRaw !== undefined && pctRaw !== null && pctRaw !== "") {

@@ -277,7 +277,7 @@ serve(async (req) => {
       }
 
       await supabase.from("admin_activity_log").insert({
-        user_id: user.id,
+        admin_id: user.id,
         action: "refund",
         entity_type: "order",
         entity_id: order.id,
@@ -417,7 +417,7 @@ serve(async (req) => {
       }
 
       await supabase.from("admin_activity_log").insert({
-        user_id: user.id,
+        admin_id: user.id,
         action: "update",
         entity_type: "order",
         entity_id: order.id,

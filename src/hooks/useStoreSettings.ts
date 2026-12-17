@@ -31,6 +31,33 @@ export interface StoreSettings {
   stat_heritage: string;
   stat_quality: string;
   stat_delivery: string;
+  home_best_sellers_enabled: boolean;
+  home_best_sellers_eyebrow: string;
+  home_best_sellers_title: string;
+  home_best_sellers_subtitle: string;
+  home_best_sellers_mode: "auto" | "manual";
+  home_best_sellers_product_ids: string[];
+  home_best_sellers_limit: number;
+  home_trending_enabled: boolean;
+  home_trending_title: string;
+  home_trending_subtitle: string;
+  home_trending_mode: "auto" | "manual";
+  home_trending_product_ids: string[];
+  home_trending_limit: number;
+  pincode_check_enabled: boolean;
+  referral_reward_pct: number;
+  referral_min_order_inr: number;
+  referral_coupon_expiry_days: number;
+}
+
+function parseJsonIdArray(raw?: string): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string" && id.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -63,6 +90,23 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   stat_heritage: "Pure",
   stat_quality: "Lab-Tested",
   stat_delivery: "Pan-India",
+  home_best_sellers_enabled: true,
+  home_best_sellers_eyebrow: "Customer Favorites",
+  home_best_sellers_title: "Our Best Sellers",
+  home_best_sellers_subtitle: "",
+  home_best_sellers_mode: "auto",
+  home_best_sellers_product_ids: [],
+  home_best_sellers_limit: 8,
+  home_trending_enabled: true,
+  home_trending_title: "Trending Now",
+  home_trending_subtitle: "What our community is loving this week",
+  home_trending_mode: "auto",
+  home_trending_product_ids: [],
+  home_trending_limit: 8,
+  pincode_check_enabled: true,
+  referral_reward_pct: 10,
+  referral_min_order_inr: 499,
+  referral_coupon_expiry_days: 30,
 };
 
 export function resolveStoreSettings(map: Record<string, string>): StoreSettings {
@@ -96,6 +140,29 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
     stat_heritage: map.stat_heritage || DEFAULT_STORE_SETTINGS.stat_heritage,
     stat_quality: map.stat_quality || DEFAULT_STORE_SETTINGS.stat_quality,
     stat_delivery: map.stat_delivery || DEFAULT_STORE_SETTINGS.stat_delivery,
+    home_best_sellers_enabled:
+      map.home_best_sellers_enabled !== undefined ? map.home_best_sellers_enabled !== "false" : true,
+    home_best_sellers_eyebrow: map.home_best_sellers_eyebrow ?? DEFAULT_STORE_SETTINGS.home_best_sellers_eyebrow,
+    home_best_sellers_title: map.home_best_sellers_title || DEFAULT_STORE_SETTINGS.home_best_sellers_title,
+    home_best_sellers_subtitle: map.home_best_sellers_subtitle ?? "",
+    home_best_sellers_mode: map.home_best_sellers_mode === "manual" ? "manual" : "auto",
+    home_best_sellers_product_ids: parseJsonIdArray(map.home_best_sellers_product_ids),
+    home_best_sellers_limit: Math.max(1, Math.min(16, Number(map.home_best_sellers_limit) || 8)),
+    home_trending_enabled:
+      map.home_trending_enabled !== undefined ? map.home_trending_enabled !== "false" : true,
+    home_trending_title: map.home_trending_title || DEFAULT_STORE_SETTINGS.home_trending_title,
+    home_trending_subtitle: map.home_trending_subtitle ?? DEFAULT_STORE_SETTINGS.home_trending_subtitle,
+    home_trending_mode: map.home_trending_mode === "manual" ? "manual" : "auto",
+    home_trending_product_ids: parseJsonIdArray(map.home_trending_product_ids),
+    home_trending_limit: Math.max(1, Math.min(16, Number(map.home_trending_limit) || 8)),
+    pincode_check_enabled:
+      map.pincode_check_enabled !== undefined ? map.pincode_check_enabled !== "false" : true,
+    referral_reward_pct: Math.max(1, Math.min(50, Number(map.referral_reward_pct) || 10)),
+    referral_min_order_inr:
+      map.referral_min_order_inr !== undefined && map.referral_min_order_inr !== ""
+        ? Math.max(0, Number(map.referral_min_order_inr))
+        : DEFAULT_STORE_SETTINGS.referral_min_order_inr,
+    referral_coupon_expiry_days: Math.max(1, Math.min(365, Number(map.referral_coupon_expiry_days) || 30)),
   };
 }
 

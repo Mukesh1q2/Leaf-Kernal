@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
+import { isValidNavigationUrl } from "@/lib/navigation";
 import heroImg from "@/assets/hero-superfoods.jpg";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -22,6 +23,17 @@ const HeroSection = () => {
   const { settings } = useStoreSettings();
   const [heroBanners, setHeroBanners] = useState<HeroBanner[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setPrefersReducedMotion(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -32,7 +44,8 @@ const HeroSection = () => {
           .select("*")
           .eq("position", "hero")
           .eq("is_active", true)
-          .order("sort_order");
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: false });
 
         if (error || !data) return;
 
@@ -45,6 +58,7 @@ const HeroSection = () => {
 
         if (mounted) {
           setHeroBanners(valid);
+          setCurrentIndex(0);
         }
       } catch (err) {
         console.warn("Could not load hero banners:", err);
@@ -56,49 +70,60 @@ const HeroSection = () => {
     };
   }, []);
 
-  // Auto-advance if multiple hero banners
+  // Auto-advance only when multiple banners exist and user hasn't paused or requested reduced motion
   useEffect(() => {
-    if (heroBanners.length <= 1) return;
+    if (heroBanners.length <= 1 || paused || prefersReducedMotion) return;
     const interval = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % heroBanners.length);
     }, 6000);
     return () => clearInterval(interval);
-  }, [heroBanners.length]);
+  }, [heroBanners.length, paused, prefersReducedMotion]);
 
-  // If CMS hero banner is configured, render it
   if (heroBanners.length > 0) {
-    const banner = heroBanners[currentIndex];
+    const safeIndex = currentIndex % heroBanners.length;
+    const banner = heroBanners[safeIndex];
     const bgImage = banner.image_url || heroImg;
+    const rawTarget = banner.cta_link || "/shop";
+    const ctaTarget = isValidNavigationUrl(rawTarget) ? rawTarget : "/shop";
+    const isExternalCta = /^https?:\/\//i.test(ctaTarget);
 
     return (
-      <section className="relative overflow-hidden min-h-[500px] max-h-[85vh] flex items-center bg-primary">
+      <section
+        className="relative overflow-hidden min-h-[500px] max-h-[85vh] flex items-center bg-primary"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        onFocusCapture={() => setPaused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setPaused(false);
+          }
+        }}
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={banner.id}
-            initial={{ opacity: 0 }}
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.6 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.6 }}
             className="absolute inset-0"
           >
             <img src={bgImage} alt={banner.title} className="w-full h-full object-cover" />
             <div
               className="absolute inset-0"
               style={{
-                backgroundColor: banner.bg_color || "#1A4D2E",
-                opacity: 0.75,
+                background: `linear-gradient(90deg, ${banner.bg_color || "#1A4D2E"}cc 0%, ${banner.bg_color || "#1A4D2E"}88 55%, transparent 100%)`,
               }}
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-transparent to-transparent" />
           </motion.div>
         </AnimatePresence>
 
         <div className="container relative z-10 py-16 md:py-20 lg:py-24">
           <motion.div
             key={`content-${banner.id}`}
-            initial={{ opacity: 0, y: 30 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: "easeOut" }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.7, ease: "easeOut" }}
             className="max-w-xl text-white"
           >
             <span className="inline-block bg-white/20 text-white text-sm font-medium px-4 py-1.5 rounded-full mb-6 backdrop-blur-sm border border-white/30">
@@ -113,12 +138,23 @@ const HeroSection = () => {
               </p>
             )}
             <div className="flex flex-wrap gap-4">
-              <Link
-                to={banner.cta_link || "/shop"}
-                className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
-              >
-                {banner.cta_text || "Shop Now"}
-              </Link>
+              {isExternalCta ? (
+                <a
+                  href={ctaTarget}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
+                >
+                  {banner.cta_text || "Shop Now"}
+                </a>
+              ) : (
+                <Link
+                  to={ctaTarget}
+                  className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
+                >
+                  {banner.cta_text || "Shop Now"}
+                </Link>
+              )}
               <Link
                 to="/quiz"
                 className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
@@ -130,8 +166,9 @@ const HeroSection = () => {
         </div>
 
         {heroBanners.length > 1 && (
-          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/30 backdrop-blur-sm px-3 py-1.5 rounded-full">
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/35 backdrop-blur-sm px-3 py-1.5 rounded-full">
             <button
+              type="button"
               onClick={() => setCurrentIndex((prev) => (prev - 1 + heroBanners.length) % heroBanners.length)}
               className="text-white hover:text-secondary p-1"
               aria-label="Previous banner"
@@ -140,13 +177,15 @@ const HeroSection = () => {
             </button>
             {heroBanners.map((b, idx) => (
               <button
+                type="button"
                 key={b.id}
                 onClick={() => setCurrentIndex(idx)}
-                className={`h-2 rounded-full transition-all ${idx === currentIndex ? "w-6 bg-secondary" : "w-2 bg-white/50"}`}
+                className={`h-2 rounded-full transition-all ${idx === safeIndex ? "w-6 bg-secondary" : "w-2 bg-white/50"}`}
                 aria-label={`Go to slide ${idx + 1}`}
               />
             ))}
             <button
+              type="button"
               onClick={() => setCurrentIndex((prev) => (prev + 1) % heroBanners.length)}
               className="text-white hover:text-secondary p-1"
               aria-label="Next banner"
@@ -159,7 +198,6 @@ const HeroSection = () => {
     );
   }
 
-  // Fallback: Default Brand Hero (with editable copy from Store Settings)
   return (
     <section className="relative overflow-hidden max-h-[85vh] flex items-center">
       <div className="absolute inset-0">
@@ -169,9 +207,9 @@ const HeroSection = () => {
 
       <div className="container relative z-10 py-16 md:py-20 lg:py-24">
         <motion.div
-          initial={{ opacity: 0, y: 30 }}
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.7, ease: "easeOut" }}
           className="max-w-xl"
         >
           <span className="inline-block bg-secondary/20 text-leaf-light text-sm font-medium px-4 py-1.5 rounded-full mb-6 backdrop-blur-sm border border-leaf-light/20">

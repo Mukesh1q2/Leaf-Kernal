@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { Switch } from "@/components/ui/switch";
 import { validateHealthConcernInput, generateSlug } from "@/lib/cmsValidation";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const emptyForm = { name: "", slug: "", description: "", icon: "", sort_order: "0", is_active: true };
 
@@ -93,14 +94,28 @@ const AdminHealthConcerns = () => {
         toast({ title: "Failed to update health concern", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "update",
+        entityType: "health_concern",
+        entityId: editId,
+        summary: `Updated health concern "${payload.name}" (active=${payload.is_active})`,
+        after: { name: payload.name, slug: payload.slug, is_active: payload.is_active },
+      });
       toast({ title: "Health concern updated successfully" });
     } else {
-      const { error } = await supabase.from("health_concerns").insert(payload);
+      const { data: inserted, error } = await supabase.from("health_concerns").insert(payload).select("id").maybeSingle();
       if (error) {
         setSaving(false);
         toast({ title: "Failed to create health concern", description: error.message, variant: "destructive" });
         return;
       }
+      await logAdminActivity({
+        action: "create",
+        entityType: "health_concern",
+        entityId: inserted?.id || null,
+        summary: `Created health concern "${payload.name}"`,
+        after: { name: payload.name, slug: payload.slug, is_active: payload.is_active },
+      });
       toast({ title: "Health concern created successfully" });
     }
 
@@ -140,6 +155,12 @@ const AdminHealthConcerns = () => {
       return;
     }
 
+    await logAdminActivity({
+      action: "delete",
+      entityType: "health_concern",
+      entityId: deleteDialog.concernId,
+      summary: `Deleted health concern "${deleteDialog.concernName}"`,
+    });
     toast({
       title: "Health concern deleted",
       description: deleteDialog.productCount > 0

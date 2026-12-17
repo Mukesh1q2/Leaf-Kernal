@@ -111,7 +111,11 @@ export const StorefrontPromoStrip = () => {
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}
-      onBlurCapture={() => setPaused(false)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setPaused(false);
+        }
+      }}
       className="bg-primary text-primary-foreground py-2 px-3 text-xs md:text-sm shadow-sm transition-colors duration-200"
     >
       <div className="container mx-auto flex items-center justify-between gap-2">

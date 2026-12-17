@@ -44,13 +44,14 @@ const SearchDialog = ({ open, onOpenChange }: SearchDialogProps) => {
       setPosts([]);
       return;
     }
-    const [{ data: prods }, { data: blogs }] = await Promise.all([
+    const [{ data: prods }, { data: cats }, { data: blogs }] = await Promise.all([
       supabase
         .from("products")
-        .select("id, name, slug, image_url, price")
+        .select("id, name, slug, image_url, price, category_id")
         .eq("is_active", true)
         .ilike("name", `%${q}%`)
-        .limit(6),
+        .limit(12),
+      supabase.from("categories").select("id, slug, is_active"),
       supabase
         .from("blog_posts")
         .select("id, title, slug")
@@ -58,7 +59,15 @@ const SearchDialog = ({ open, onOpenChange }: SearchDialogProps) => {
         .eq("is_published", true)
         .limit(4),
     ]);
-    setProducts(prods || []);
+    const eligibleCatIds = new Set(
+      (cats || [])
+        .filter((c: any) => c.is_active !== false && c.slug !== "bundles")
+        .map((c: any) => c.id)
+    );
+    const filteredProds = (prods || [])
+      .filter((p: any) => !p.category_id || eligibleCatIds.has(p.category_id))
+      .slice(0, 6);
+    setProducts(filteredProds);
     setPosts(blogs || []);
   }, []);
 

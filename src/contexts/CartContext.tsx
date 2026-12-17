@@ -25,6 +25,8 @@ export interface CartBundleComponentItem {
   product_id: string;
   quantity: number;
   product_name?: string;
+  category_id?: string | null;
+  unit_price?: number;
   stock_quantity?: number | null;
 }
 
@@ -129,7 +131,7 @@ async function hydrateBundleDetails(
 
   const { data: componentData } = await supabase
     .from("bundle_items")
-    .select("bundle_id, product_id, quantity, products(name, price, stock_quantity, is_active)")
+    .select("bundle_id, product_id, quantity, products(name, price, category_id, stock_quantity, is_active)")
     .in("bundle_id", bundleIds);
 
   const itemsByBundle = new Map<string, CartBundleComponentItem[]>();
@@ -142,6 +144,8 @@ async function hydrateBundleDetails(
       product_id: row.product_id,
       quantity: Math.max(1, Number(row.quantity || 1)),
       product_name: row.products?.name,
+      category_id: row.products?.category_id ?? null,
+      unit_price: Number(row.products?.price ?? 0),
       stock_quantity: row.products?.stock_quantity ?? null,
     });
     itemsByBundle.set(row.bundle_id, list);
@@ -351,6 +355,9 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
 
       if (bundlesRaw) {
         const hydratedBundles = await hydrateBundleDetails(bundlesRaw);
+        if (hydratedBundles.length < bundlesRaw.length) {
+          toast.info("Some unavailable combo items were removed from your cart.");
+        }
         setBundleItems(hydratedBundles);
       }
     } finally {
@@ -403,6 +410,17 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     return () => clearTimeout(timer);
   }, [user, items, bundleItems, subtotal]);
 
+  const getReservedInBundlesForProduct = (productId: string, excludeBundleId?: string) =>
+    bundleItems
+      .filter((b) => b.bundle_id !== excludeBundleId)
+      .reduce((sum, b) => {
+        const compUnits = (b.bundle.items || []).reduce(
+          (inner, ci) => inner + (ci.product_id === productId ? ci.quantity : 0),
+          0
+        );
+        return sum + compUnits * b.quantity;
+      }, 0);
+
   const checkProductStock = async (productId: string, desiredQty: number): Promise<{ ok: boolean; price?: number }> => {
     const existingProduct = items.find((i) => i.product_id === productId)?.product;
     let stockQty = existingProduct?.stock_quantity;
@@ -423,12 +441,19 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     }
 
     if (stockQty !== null && stockQty !== undefined) {
+      const reservedInBundles = getReservedInBundlesForProduct(productId);
+      const totalNeeded = desiredQty + reservedInBundles;
       if (stockQty <= 0) {
         toast.error(`${prodName} is currently out of stock.`);
         return { ok: false };
       }
-      if (desiredQty > stockQty) {
-        toast.error(`Only ${stockQty} unit${stockQty === 1 ? "" : "s"} of ${prodName} available.`);
+      if (totalNeeded > stockQty) {
+        const availableForStandalone = Math.max(0, stockQty - reservedInBundles);
+        toast.error(
+          reservedInBundles > 0
+            ? `Only ${availableForStandalone} more unit${availableForStandalone === 1 ? "" : "s"} of ${prodName} available (${reservedInBundles} reserved in cart combos).`
+            : `Only ${stockQty} unit${stockQty === 1 ? "" : "s"} of ${prodName} available.`
+        );
         return { ok: false };
       }
     }
@@ -533,10 +558,12 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
 
     for (const comp of components) {
       if (comp.stock_quantity !== null && comp.stock_quantity !== undefined) {
-        const needed = comp.quantity * desiredQty;
+        const standaloneQty = items.find((i) => i.product_id === comp.product_id)?.quantity || 0;
+        const otherBundlesQty = getReservedInBundlesForProduct(comp.product_id, bundleId);
+        const needed = comp.quantity * desiredQty + standaloneQty + otherBundlesQty;
         if (comp.stock_quantity <= 0 || needed > comp.stock_quantity) {
           toast.error(
-            `Not enough stock for ${comp.product_name || "combo item"} (only ${Math.max(0, comp.stock_quantity)} left).`
+            `Not enough stock for ${comp.product_name || "combo item"} (only ${Math.max(0, comp.stock_quantity)} left including items already in your cart).`
           );
           return false;
         }

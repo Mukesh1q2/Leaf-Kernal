@@ -188,12 +188,21 @@ export interface ComputedParcelDimensions {
  */
 export function calculateOrderParcelDimensions(
   orderItems: Array<{
+    product_id?: string | null;
+    bundle_id?: string | null;
     quantity?: number | null;
     product?: {
       weight_grams?: number | null;
       length_cm?: number | null;
       width_cm?: number | null;
       height_cm?: number | null;
+    } | null;
+    bundle?: {
+      weight_grams?: number | null;
+      length_cm?: number | null;
+      width_cm?: number | null;
+      height_cm?: number | null;
+      bundle_items?: Array<{ product_id?: string | null; quantity?: number | null }> | null;
     } | null;
   }>,
   fallback: ParcelDimensionFallback
@@ -203,8 +212,8 @@ export function calculateOrderParcelDimensions(
   const safeFallbackW = Math.max(1, Math.round(Number(fallback.breadthCm) || 12));
   const safeFallbackH = Math.max(1, Math.round(Number(fallback.heightCm) || 8));
 
-  const items = Array.isArray(orderItems) ? orderItems : [];
-  if (items.length === 0) {
+  const rawItems = Array.isArray(orderItems) ? orderItems : [];
+  if (rawItems.length === 0) {
     return {
       weightKg: Math.max(0.1, Math.round((safeFallbackWeightGrams / 1000) * 100) / 100),
       totalGrams: safeFallbackWeightGrams,
@@ -212,6 +221,42 @@ export function calculateOrderParcelDimensions(
       breadthCm: safeFallbackW,
       heightCm: safeFallbackH,
     };
+  }
+
+  // Group bundle-attributed line items once per bundle using the bundle's actual packed dimensions/weight
+  const items: Array<{
+    quantity: number;
+    product?: {
+      weight_grams?: number | null;
+      length_cm?: number | null;
+      width_cm?: number | null;
+      height_cm?: number | null;
+    } | null;
+  }> = [];
+  const handledBundles = new Set<string>();
+
+  for (const item of rawItems) {
+    if (item.bundle_id && item.bundle?.weight_grams && item.bundle.length_cm) {
+      if (handledBundles.has(item.bundle_id)) continue;
+      handledBundles.add(item.bundle_id);
+      const biMatch = (item.bundle.bundle_items || []).find((bi) => bi.product_id === item.product_id);
+      const perBundleQty = Math.max(1, Number(biMatch?.quantity) || 1);
+      const bundleCount = Math.max(1, Math.round((Number(item.quantity) || 1) / perBundleQty));
+      items.push({
+        quantity: bundleCount,
+        product: {
+          weight_grams: item.bundle.weight_grams,
+          length_cm: item.bundle.length_cm,
+          width_cm: item.bundle.width_cm,
+          height_cm: item.bundle.height_cm,
+        },
+      });
+    } else {
+      items.push({
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        product: item.product,
+      });
+    }
   }
 
   let totalUnits = 0;
@@ -290,9 +335,12 @@ export function buildBigshipInvoicePdf(params: {
   shippingAddress: string;
   items: Array<{ name: string; quantity: number; price: number }>;
   totalAmount: number;
+  gstin?: string;
 }): Uint8Array {
+  const cleanGstin = toPdfAscii(params.gstin || "07AANFL1400G1ZO");
   const lines: string[] = [
     "LEAF & KERNEL SUPERFOODS CO. (UVEDIQ)",
+    `GSTIN: ${cleanGstin}`,
     `Tax Invoice: ${toPdfAscii(params.invoiceNo)}`,
     `Order Date (UTC): ${toPdfAscii(params.orderDate)}`,
     `Customer: ${toPdfAscii(params.customerName).slice(0, 70)}`,
@@ -618,7 +666,7 @@ export async function bookOrderOnBigship(params: {
           .maybeSingle(),
         supabase
           .from("order_items")
-          .select("id, product_id, product_name, price, quantity, product:products(weight_grams, length_cm, width_cm, height_cm)")
+          .select("id, product_id, bundle_id, product_name, price, quantity, product:products(weight_grams, length_cm, width_cm, height_cm), bundle:product_bundles(weight_grams, length_cm, width_cm, height_cm, bundle_items(product_id, quantity))")
           .eq("order_id", orderId),
         supabase
           .from("deliveries")
@@ -637,6 +685,7 @@ export async function bookOrderOnBigship(params: {
             "bigship_package_breadth_cm",
             "bigship_package_height_cm",
             "bigship_risk_type_id",
+            "gstin",
           ]),
       ]);
 
@@ -781,6 +830,7 @@ export async function bookOrderOnBigship(params: {
         price: Number(it.price) || 0,
       })),
       totalAmount: Number(order.total || order.subtotal || 0),
+      gstin: settings.get("gstin") || "07AANFL1400G1ZO",
     });
 
     const formData = new FormData();
@@ -848,7 +898,7 @@ export async function bookOrderOnBigship(params: {
 
     if (params.actorUserId) {
       await supabase.from("admin_activity_log").insert({
-        user_id: params.actorUserId,
+        admin_id: params.actorUserId,
         action: "bigship_book",
         entity_type: "delivery",
         entity_id: orderId,
@@ -966,7 +1016,7 @@ export async function cancelOrderOnBigship(params: {
 
     if (params.actorUserId) {
       await supabase.from("admin_activity_log").insert({
-        user_id: params.actorUserId,
+        admin_id: params.actorUserId,
         action: "bigship_cancel",
         entity_type: "delivery",
         entity_id: orderId,

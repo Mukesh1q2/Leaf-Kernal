@@ -11,7 +11,9 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Pencil, Trash2, Package, Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import ImageUpload from "@/components/admin/ImageUpload";
 import { validateBundleInput, generateSlug } from "@/lib/cmsValidation";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
 
 const AdminBundles = () => {
@@ -21,7 +23,19 @@ const AdminBundles = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", slug: "", description: "", image_url: "", bundle_price: "", is_active: true });
+  const [form, setForm] = useState({
+    name: "",
+    slug: "",
+    description: "",
+    image_url: "",
+    bundle_price: "",
+    is_active: true,
+    is_value_pack: false,
+    weight_grams: "300",
+    length_cm: "22",
+    width_cm: "15",
+    height_cm: "15",
+  });
   const [selectedProducts, setSelectedProducts] = useState<{ product_id: string; quantity: number }[]>([]);
   const [saving, setSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -37,7 +51,10 @@ const AdminBundles = () => {
     setLoadError(null);
     const [{ data: b, error: bErr }, { data: p, error: pErr }] = await Promise.all([
       supabase.from("product_bundles").select("*").order("created_at", { ascending: false }),
-      supabase.from("products").select("id, name, price, image_url").eq("is_active", true),
+      supabase
+        .from("products")
+        .select("id, name, price, image_url, category:categories(slug)")
+        .eq("is_active", true),
     ]);
     if (bErr) {
       setLoadError(bErr.message || "Failed to load bundles.");
@@ -53,7 +70,19 @@ const AdminBundles = () => {
 
   const openNew = () => {
     setEditId(null);
-    setForm({ name: "", slug: "", description: "", image_url: "", bundle_price: "", is_active: true });
+    setForm({
+      name: "",
+      slug: "",
+      description: "",
+      image_url: "",
+      bundle_price: "",
+      is_active: true,
+      is_value_pack: false,
+      weight_grams: "300",
+      length_cm: "22",
+      width_cm: "15",
+      height_cm: "15",
+    });
     setSelectedProducts([]);
     setDialogOpen(true);
   };
@@ -67,6 +96,11 @@ const AdminBundles = () => {
       image_url: bundle.image_url || "",
       bundle_price: String(bundle.bundle_price),
       is_active: bundle.is_active ?? true,
+      is_value_pack: Boolean(bundle.is_value_pack),
+      weight_grams: String(bundle.weight_grams ?? 300),
+      length_cm: String(bundle.length_cm ?? 22),
+      width_cm: String(bundle.width_cm ?? 15),
+      height_cm: String(bundle.height_cm ?? 15),
     });
     const { data, error } = await supabase.from("bundle_items").select("product_id, quantity").eq("bundle_id", bundle.id);
     if (error) {
@@ -127,12 +161,30 @@ const AdminBundles = () => {
         p_original_total: originalTotal,
         p_is_active: form.is_active,
         p_items: selectedProducts.map(sp => ({ product_id: sp.product_id, quantity: sp.quantity })),
+        p_is_value_pack: form.is_value_pack,
+        p_weight_grams: Math.max(10, Math.round(Number(form.weight_grams) || 300)),
+        p_length_cm: Math.max(1, Number(form.length_cm) || 22),
+        p_width_cm: Math.max(1, Number(form.width_cm) || 15),
+        p_height_cm: Math.max(1, Number(form.height_cm) || 15),
       });
 
       if (rpcError) {
         throw rpcError;
       }
 
+      await logAdminActivity({
+        action: editId ? "update" : "create",
+        entityType: "bundle",
+        entityId: rpcData?.id || editId || null,
+        summary: `${editId ? "Updated" : "Created"} bundle "${form.name.trim()}"`,
+        after: {
+          name: form.name.trim(),
+          bundle_price: priceNum,
+          is_active: form.is_active,
+          is_value_pack: form.is_value_pack,
+          weight_grams: Math.max(10, Math.round(Number(form.weight_grams) || 300)),
+        },
+      });
       toast({ title: editId ? "Bundle updated successfully" : "Bundle created successfully" });
       setSaving(false);
       setDialogOpen(false);
@@ -170,6 +222,12 @@ const AdminBundles = () => {
     if (rpcError) {
       toast({ title: "Failed to delete bundle", description: rpcError.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "bundle",
+        entityId: deleteDialog.bundleId,
+        summary: `Deleted bundle "${deleteDialog.bundleName}"`,
+      });
       toast({ title: "Bundle deleted successfully" });
       fetchAll();
     }
@@ -229,7 +287,73 @@ const AdminBundles = () => {
             <div><Label>Name</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Immunity Booster Combo" /></div>
             <div><Label>Slug</Label><Input value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} placeholder="immunity-booster-combo" /></div>
             <div><Label>Description</Label><Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} rows={2} /></div>
-            <div><Label>Image URL</Label><Input value={form.image_url} onChange={e => setForm({ ...form, image_url: e.target.value })} placeholder="https://..." /></div>
+            <div>
+              <Label>Bundle Cover Image</Label>
+              <ImageUpload
+                value={form.image_url}
+                onChange={(url) => setForm({ ...form, image_url: url })}
+                folder="bundles"
+              />
+            </div>
+
+            <div className="pt-2 border-t space-y-3">
+              <div>
+                <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Packed Parcel Dimensions &amp; Weight (Bigship / Ekart)
+                </Label>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Actual packed carton dimensions used for courier rate calculation &amp; booking.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <Label>Weight (g)</Label>
+                  <Input
+                    type="number"
+                    min={10}
+                    value={form.weight_grams}
+                    onChange={(e) => setForm({ ...form, weight_grams: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>Length (cm)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={form.length_cm}
+                    onChange={(e) => setForm({ ...form, length_cm: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>Width (cm)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={form.width_cm}
+                    onChange={(e) => setForm({ ...form, width_cm: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>Height (cm)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={form.height_cm}
+                    onChange={(e) => setForm({ ...form, height_cm: e.target.value })}
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <Switch
+                  checked={form.is_value_pack}
+                  onCheckedChange={(v) => setForm({ ...form, is_value_pack: v })}
+                />
+                Tag as Value Pack (multi-unit or saver pack filter on /bundles)
+              </label>
+            </div>
 
             {/* Product Picker */}
             <div>

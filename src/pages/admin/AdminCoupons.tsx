@@ -14,6 +14,7 @@ import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLoca
 import { Plus, Pencil, Trash2, Copy, Eye, EyeOff, Calendar, Target, Sparkles } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 interface CouponFormData {
   code: string;
@@ -200,13 +201,27 @@ const AdminCoupons = () => {
           toast({ title: "Error updating coupon", description: error.message, variant: "destructive" });
           return;
         }
+        await logAdminActivity({
+          action: "update",
+          entityType: "coupon",
+          entityId: editId,
+          summary: `Updated coupon ${payload.code} (${payload.discount_type})`,
+          after: { code: payload.code, is_active: payload.is_active, discount_type: payload.discount_type, discount_value: payload.discount_value },
+        });
         toast({ title: "Coupon updated" });
       } else {
-        const { error } = await supabase.from("coupons").insert(payload);
+        const { data: inserted, error } = await supabase.from("coupons").insert(payload).select("id").maybeSingle();
         if (error) {
           toast({ title: "Error creating coupon", description: error.message, variant: "destructive" });
           return;
         }
+        await logAdminActivity({
+          action: "create",
+          entityType: "coupon",
+          entityId: inserted?.id || payload.code,
+          summary: `Created coupon ${payload.code} (${payload.discount_type})`,
+          after: { code: payload.code, is_active: payload.is_active, discount_type: payload.discount_type, discount_value: payload.discount_value },
+        });
         toast({ title: "Coupon created" });
       }
       setDialogOpen(false);
@@ -226,6 +241,12 @@ const AdminCoupons = () => {
       toast({ title: "Error deleting coupon", description: error.message, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "delete",
+      entityType: "coupon",
+      entityId: deleteTargetId,
+      summary: "Deleted promo coupon",
+    });
     toast({ title: "Coupon deleted" });
     fetchCoupons();
   };

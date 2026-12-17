@@ -269,6 +269,11 @@ const Cart = () => {
   const shipping = appliedCoupon?.freeShipping ? 0 : subtotal >= freeShippingThreshold ? 0 : standardShippingFee;
   const discount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const maxRedeemable = computeMaxRedeemable(loyaltyBalance, subtotal, loyaltySettings);
+
+  useEffect(() => {
+    setRedeemPoints((prev) => (prev > maxRedeemable ? maxRedeemable : prev));
+  }, [maxRedeemable]);
+
   const loyaltyDiscount = pointsToRupees(redeemPoints, loyaltySettings.redeemRate);
   const total = Math.max(subtotal + shipping - discount - loyaltyDiscount, 0);
 
@@ -277,6 +282,28 @@ const Cart = () => {
     if (!code) return;
     setCouponLoading(true);
 
+    const expandedBundleCouponItems: CouponCartItem[] = bundleItems.flatMap((b) => {
+      const comps = b.bundle?.items || [];
+      const bundleLineTotal = (b.bundle?.bundle_price || 0) * b.quantity;
+      if (comps.length === 0) {
+        return [{ product_id: b.bundle_id, category_id: null, price: b.bundle?.bundle_price || 0, quantity: b.quantity }];
+      }
+      const rawUnitSum = comps.reduce((s, c) => s + (c.unit_price || 0) * c.quantity, 0);
+      return comps.map((c) => {
+        const share =
+          rawUnitSum > 0
+            ? ((c.unit_price || 0) * c.quantity) / rawUnitSum
+            : 1 / comps.length;
+        const unitQty = Math.max(1, c.quantity * b.quantity);
+        return {
+          product_id: c.product_id,
+          category_id: c.category_id || null,
+          price: Math.round(((bundleLineTotal * share) / unitQty) * 100) / 100,
+          quantity: unitQty,
+        };
+      });
+    });
+
     const cartItemsPayload: CouponCartItem[] = [
       ...items.map((i) => ({
         product_id: i.product_id,
@@ -284,12 +311,7 @@ const Cart = () => {
         price: i.product?.price || 0,
         quantity: i.quantity,
       })),
-      ...bundleItems.map((b) => ({
-        product_id: b.bundle_id,
-        category_id: null,
-        price: b.bundle?.bundle_price || 0,
-        quantity: b.quantity,
-      })),
+      ...expandedBundleCouponItems,
     ];
 
     const result = await validateCouponWithBackend(code, subtotal, cartItemsPayload, user?.id);
@@ -1345,6 +1367,15 @@ const Cart = () => {
                       <>
                         <AlertCircle size={14} className="shrink-0 mt-0.5" />
                         <span>{pincodeStatus?.message || `PIN ${activeAddressPincode} is not serviceable.`}</span>
+                      </>
+                    ) : pincodeStatus?.source === "disabled_manual_check" ? (
+                      <>
+                        <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Manual serviceability verification:</strong>{" "}
+                          {pincodeStatus.message ||
+                            "Automated PIN lookup is paused — your address will be saved and verified by dispatch before shipping."}
+                        </span>
                       </>
                     ) : pincodeStatus?.isEstimate ? (
                       <>

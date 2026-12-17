@@ -61,7 +61,7 @@ const PincodeChecker = () => {
           className={`flex items-start gap-2.5 p-3 rounded-lg text-sm transition-all ${
             !result.available
               ? "bg-red-500/10 text-red-900 dark:text-red-200 border border-red-500/30"
-              : result.isEstimate
+              : result.source === "disabled_manual_check" || result.isEstimate
               ? "bg-amber-500/10 text-amber-900 dark:text-amber-200 border border-amber-500/30"
               : "bg-green-500/10 text-green-900 dark:text-green-200 border border-green-500/30"
           }`}
@@ -80,14 +80,16 @@ const PincodeChecker = () => {
             </>
           ) : (
             <>
-              {result.isEstimate ? (
+              {result.source === "disabled_manual_check" || result.isEstimate ? (
                 <Info className="h-4 w-4 mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" />
               ) : (
                 <Check className="h-4 w-4 mt-0.5 text-green-600 dark:text-green-400 shrink-0" />
               )}
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-xs sm:text-sm">
-                  {result.isEstimate
+                  {result.source === "disabled_manual_check"
+                    ? "Manual serviceability check enabled"
+                    : result.isEstimate
                     ? `Estimated zone delivery (${result.city})`
                     : `Delivery available to ${result.city}${result.state && result.state !== result.city ? `, ${result.state}` : ""}`}
                 </p>

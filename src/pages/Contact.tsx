@@ -55,10 +55,25 @@ const Contact = () => {
       });
 
       if (error || !data?.ok) {
-        throw new Error(data?.error || error?.message || "Could not send message.");
+        let serverError = data?.error;
+        if (!serverError && (error as any)?.context && typeof (error as any).context.json === "function") {
+          try {
+            const payload = await (error as any).context.json();
+            serverError = payload?.error;
+          } catch {
+            // Fall through to error.message
+          }
+        }
+        throw new Error(serverError || error?.message || "Could not send message.");
       }
 
-      toast.success("Message received! Our customer care team will reply within 24 hours.");
+      if (data.emailStatus === "sent") {
+        toast.success("Message sent! Check your email for confirmation.");
+      } else {
+        toast.warning(
+          "Inquiry saved, though automated email confirmation is delayed. You can also reach us on WhatsApp."
+        );
+      }
       setForm({ name: "", email: "", phone: "", subject: "", message: "", website: "" });
       setSubmitted({
         referenceId: data.id ? String(data.id).slice(0, 8).toUpperCase() : undefined,
@@ -160,8 +175,34 @@ const Contact = () => {
                     Reference ID: {submitted.referenceId}
                   </p>
                 )}
-                {submitted.emailStatus === "sent" && (
+                {submitted.emailStatus === "sent" ? (
                   <p className="text-xs text-secondary mt-1">Confirmation email dispatched.</p>
+                ) : submitted.emailStatus === "partial" ? (
+                  <p className="text-xs text-amber-700 mt-2 max-w-md">
+                    Your inquiry is logged with support, though confirmation email delivery was partial. Keep your reference ID or{" "}
+                    <a
+                      href={`https://wa.me/${settings.whatsapp_number}?text=${encodeURIComponent(`Hi! My contact inquiry reference ID is ${submitted.referenceId || "new"}.`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-medium"
+                    >
+                      chat on WhatsApp
+                    </a>
+                    .
+                  </p>
+                ) : (
+                  <p className="text-xs text-amber-700 mt-2 max-w-md">
+                    Your message was saved for our support team, but automated email notification failed right now. Please{" "}
+                    <a
+                      href={`https://wa.me/${settings.whatsapp_number}?text=${encodeURIComponent(`Hi! My contact inquiry reference ID is ${submitted.referenceId || "new"}.`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-medium"
+                    >
+                      message us on WhatsApp
+                    </a>{" "}
+                    if urgent.
+                  </p>
                 )}
                 <div className="flex flex-col sm:flex-row gap-3 mt-6">
                   <Link

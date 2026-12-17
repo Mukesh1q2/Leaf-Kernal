@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
 import { hasAnyCmsRole } from "@/lib/cmsRoles";
 import {
@@ -43,6 +44,7 @@ const MobileBottomNav = () => {
   const [categories, setCategories] = useState<MenuLink[]>([]);
   const [cmsDrawerLinks, setCmsDrawerLinks] = useState<NavigationItemRecord[]>([]);
   const [userRoles, setUserRoles] = useState<string[]>([]);
+  const { settings } = useStoreSettings();
 
   useEffect(() => {
     let active = true;
@@ -103,6 +105,24 @@ const MobileBottomNav = () => {
   const categoryLinks = categories.filter((category) => category.slug !== "bundles");
 
   const activeDrawer = cmsDrawerLinks.length > 0 ? cmsDrawerLinks : DEFAULT_MOBILE_DRAWER_NAV;
+  const whatsappUrl = `https://wa.me/${(settings.whatsapp_number || "918796745590").replace(/\D/g, "")}`;
+  const hasWhatsAppCareItem = activeDrawer.some((i) => /customer care|whatsapp/i.test(i.label) || /wa\.me/i.test(i.url));
+  const normalizedDrawer = hasWhatsAppCareItem
+    ? activeDrawer
+    : [
+        ...activeDrawer,
+        {
+          id: "mob-whatsapp-care",
+          location: "mobile_drawer" as const,
+          parent_id: null,
+          label: "Customer Care (WhatsApp)",
+          url: whatsappUrl,
+          is_external: true,
+          open_in_new_tab: true,
+          sort_order: 85,
+          is_active: true,
+        },
+      ];
   const iconForUrl = (url: string) => {
     if (url.includes("account") || url === "/auth") return UserRound;
     if (url.includes("wishlist")) return Heart;
@@ -110,17 +130,26 @@ const MobileBottomNav = () => {
     if (url.includes("quiz")) return Sparkles;
     if (url.includes("blog")) return BookOpen;
     if (url.includes("faq")) return CircleHelp;
-    if (url.includes("contact")) return MessageCircle;
+    if (url.includes("contact") || url.includes("wa.me")) return MessageCircle;
     return Leaf;
   };
-  const menuLinks = activeDrawer.map((item) => ({
-    id: item.id,
-    label: item.label,
-    href: item.url === "/account" && !user ? "/auth" : item.url,
-    isExternal: item.is_external || /^https?:\/\//i.test(item.url),
-    openInNewTab: item.open_in_new_tab,
-    Icon: iconForUrl(item.url),
-  }));
+  const menuLinks = normalizedDrawer.map((item) => {
+    const resolvedUrl =
+      item.url === "/account" && !user
+        ? "/auth"
+        : /^https:\/\/wa\.me\//i.test(item.url) || /customer care/i.test(item.label)
+          ? whatsappUrl
+          : item.url;
+    const isExt = item.is_external || /^https?:\/\//i.test(resolvedUrl);
+    return {
+      id: item.id,
+      label: item.label,
+      href: resolvedUrl,
+      isExternal: isExt,
+      openInNewTab: item.open_in_new_tab || /^https:\/\/wa\.me\//i.test(resolvedUrl),
+      Icon: iconForUrl(resolvedUrl),
+    };
+  });
 
   const closeMenu = () => setMoreOpen(false);
 

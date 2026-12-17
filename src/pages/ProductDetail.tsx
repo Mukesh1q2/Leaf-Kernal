@@ -94,12 +94,20 @@ const ProductDetail = () => {
         });
 
         if (isFeatureEnabledSync("botanical_recommendations")) {
-          const { data: allActive } = await supabase
-            .from("products")
-            .select("*")
-            .eq("is_active", true);
+          const [{ data: allActive }, { data: activeCats }] = await Promise.all([
+            supabase.from("products").select("*").eq("is_active", true),
+            supabase.from("categories").select("id, slug, is_active"),
+          ]);
+          const eligibleCatIds = new Set(
+            (activeCats || [])
+              .filter((c: any) => c.is_active !== false && c.slug !== "bundles")
+              .map((c: any) => c.id)
+          );
+          const filteredCatalog = (allActive || []).filter(
+            (p: any) => !p.category_id || eligibleCatIds.has(p.category_id)
+          );
 
-          const recs = getExplainableRecommendations(data, allActive || [], 4);
+          const recs = getExplainableRecommendations(data, filteredCatalog, 4);
           setRelatedProducts(recs);
         } else {
           setRelatedProducts([]);

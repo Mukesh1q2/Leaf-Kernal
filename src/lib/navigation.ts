@@ -43,6 +43,7 @@ export const DEFAULT_MOBILE_DRAWER_NAV: NavigationItemRecord[] = [
   { id: "mob-blog", location: "mobile_drawer", parent_id: null, label: "Journal", url: "/blog", is_external: false, open_in_new_tab: false, sort_order: 60, is_active: true },
   { id: "mob-faq", location: "mobile_drawer", parent_id: null, label: "FAQs", url: "/faq", is_external: false, open_in_new_tab: false, sort_order: 70, is_active: true },
   { id: "mob-contact", location: "mobile_drawer", parent_id: null, label: "Contact", url: "/contact", is_external: false, open_in_new_tab: false, sort_order: 80, is_active: true },
+  { id: "mob-whatsapp-care", location: "mobile_drawer", parent_id: null, label: "Customer Care (WhatsApp)", url: "https://wa.me/918796745590", is_external: true, open_in_new_tab: true, sort_order: 85, is_active: true },
 ];
 
 export const DEFAULT_FOOTER_COMPANY_NAV: NavigationItemRecord[] = [
@@ -55,7 +56,7 @@ export const DEFAULT_FOOTER_COMPANY_NAV: NavigationItemRecord[] = [
 
 export const DEFAULT_FOOTER_SUPPORT_NAV: NavigationItemRecord[] = [
   { id: "fs-faq", location: "footer_support", parent_id: null, label: "FAQs", url: "/faq", is_external: false, open_in_new_tab: false, sort_order: 10, is_active: true },
-  { id: "fs-contact", location: "footer_support", parent_id: null, label: "Contact Customer Care", url: "/contact", is_external: false, open_in_new_tab: false, sort_order: 20, is_active: true },
+  { id: "fs-contact", location: "footer_support", parent_id: null, label: "Contact Customer Care", url: "https://wa.me/918796745590", is_external: true, open_in_new_tab: true, sort_order: 20, is_active: true },
   { id: "fs-account", location: "footer_support", parent_id: null, label: "My Account", url: "/account", is_external: false, open_in_new_tab: false, sort_order: 30, is_active: true },
   { id: "fs-track", location: "footer_support", parent_id: null, label: "Track Order", url: "/track", is_external: false, open_in_new_tab: false, sort_order: 40, is_active: true },
   { id: "fs-ship", location: "footer_support", parent_id: null, label: "Shipping Policy", url: "/shipping-policy", is_external: false, open_in_new_tab: false, sort_order: 50, is_active: true },

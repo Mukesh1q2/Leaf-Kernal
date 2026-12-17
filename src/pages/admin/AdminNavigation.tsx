@@ -20,6 +20,7 @@ import {
   type NavigationItemRecord,
   type NavigationLocation,
 } from "@/lib/navigation";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const LOCATION_LABELS: Record<NavigationLocation, string> = {
   header: "Desktop Header",
@@ -141,6 +142,13 @@ const AdminNavigation = () => {
     }
 
     clearNavigationCache();
+    await logAdminActivity({
+      action: editId ? "update" : "create",
+      entityType: "navigation_item",
+      entityId: editId || null,
+      summary: `${editId ? "Updated" : "Created"} menu item "${payload.label}" (${payload.location})`,
+      after: { label: payload.label, url: payload.url, location: payload.location, is_active: payload.is_active },
+    });
     setDialogOpen(false);
     toast({ title: editId ? "Menu item updated" : "Menu item added" });
     fetchItems();
@@ -154,6 +162,12 @@ const AdminNavigation = () => {
       toast({ title: "Update failed", description: error.message, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "status_change",
+      entityType: "navigation_item",
+      entityId: item.id,
+      summary: `${!item.is_active ? "Shown" : "Hidden"} menu item "${item.label}"`,
+    });
     clearNavigationCache();
     fetchItems();
   };
@@ -190,6 +204,12 @@ const AdminNavigation = () => {
       return;
     }
     clearNavigationCache();
+    await logAdminActivity({
+      action: "delete",
+      entityType: "navigation_item",
+      entityId: deleteTarget.id,
+      summary: `Deleted menu item "${deleteTarget.label}" (${deleteTarget.location})`,
+    });
     toast({ title: "Menu item removed" });
     fetchItems();
   };

@@ -26,7 +26,6 @@ interface BundleItemWithProduct {
 
 interface BundleWithItems {
   id: string;
-  kind: "bundle" | "combo_product";
   name: string;
   slug: string;
   description: string | null;
@@ -34,37 +33,31 @@ interface BundleWithItems {
   bundle_price: number;
   original_total: number;
   is_active: boolean;
+  is_value_pack: boolean;
   items: BundleItemWithProduct[];
   hasUnavailableItem?: boolean;
   outOfStock?: boolean;
-  fallbackLines?: string[];
 }
 
 const Bundles = () => {
   const [bundles, setBundles] = useState<BundleWithItems[]>([]);
+  const [filterMode, setFilterMode] = useState<"all" | "value_packs">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
-  const { addBundleToCart, addToCart } = useCart();
+  const { addBundleToCart } = useCart();
 
   const loadBundles = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [{ data: bData, error: bError }, { data: comboProducts, error: cpError }] = await Promise.all([
-        supabase
-          .from("product_bundles")
-          .select("*")
-          .eq("is_active", true)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("products")
-          .select("id, name, slug, short_description, ingredients, price, original_price, image_url, stock_quantity, is_active, category:categories!inner(slug)")
-          .eq("is_active", true)
-          .eq("categories.slug", "bundles"),
-      ]);
+      const { data: bData, error: bError } = await supabase
+        .from("product_bundles")
+        .select("*")
+        .eq("is_active", true)
+        .order("created_at", { ascending: false });
 
-      if (bError && cpError) {
+      if (bError) {
         setError("Unable to load curated combos right now. Please try again.");
         setBundles([]);
         return;
@@ -101,7 +94,7 @@ const Bundles = () => {
         });
       }
 
-      const combinedBundles: BundleWithItems[] = activeBundles.map((b) => {
+      const combinedBundles: BundleWithItems[] = activeBundles.map((b: any) => {
         const activeItems = itemsByBundle.get(b.id) || [];
         const rawCount = rawCountsByBundle.get(b.id) || 0;
         const hasUnavailableItem = activeItems.length === 0 || activeItems.length < rawCount;
@@ -117,10 +110,12 @@ const Bundles = () => {
         );
         const accurateOriginalTotal =
           computedItemTotal > 0 ? computedItemTotal : Number(b.original_total || 0);
+        const autoValuePack =
+          Boolean(b.is_value_pack) || (activeItems.length === 1 && activeItems[0].quantity > 1);
 
         return {
           ...b,
-          kind: "bundle",
+          is_value_pack: autoValuePack,
           original_total: accurateOriginalTotal,
           items: activeItems,
           hasUnavailableItem,
@@ -128,34 +123,7 @@ const Bundles = () => {
         };
       });
 
-      const bundleSlugs = new Set(combinedBundles.map((b) => b.slug));
-      const standaloneCombos: BundleWithItems[] = (comboProducts || [])
-        .filter((cp: any) => !bundleSlugs.has(cp.slug))
-        .map((cp: any) => {
-          const outOfStock =
-            cp.stock_quantity !== null && cp.stock_quantity !== undefined && Number(cp.stock_quantity) <= 0;
-          const ingredientLines = (cp.ingredients || "")
-            .split(/\r?\n|,/)
-            .map((s: string) => s.trim())
-            .filter(Boolean);
-
-          return {
-            id: cp.id,
-            kind: "combo_product",
-            name: cp.name,
-            slug: cp.slug,
-            description: cp.short_description || null,
-            image_url: cp.image_url || null,
-            bundle_price: Number(cp.price || 0),
-            original_total: Number(cp.original_price || cp.price || 0),
-            is_active: true,
-            items: [],
-            outOfStock,
-            fallbackLines: ingredientLines,
-          };
-        });
-
-      setBundles([...combinedBundles, ...standaloneCombos]);
+      setBundles(combinedBundles);
     } catch (e) {
       console.warn("Error loading bundles:", e);
       setError("Unable to load curated combos right now. Please try again.");
@@ -166,11 +134,11 @@ const Bundles = () => {
   }, []);
 
   useEffect(() => {
-    loadBundles();
+    void loadBundles();
   }, [loadBundles]);
 
   const handleAddBundleToCart = async (bundle: BundleWithItems) => {
-    if (bundle.kind === "bundle" && (bundle.hasUnavailableItem || bundle.items.length === 0)) {
+    if (bundle.hasUnavailableItem || bundle.items.length === 0) {
       toast.error("One or more products in this combo are currently unavailable.");
       return;
     }
@@ -181,11 +149,7 @@ const Bundles = () => {
 
     setAddingId(bundle.id);
     try {
-      if (bundle.kind === "combo_product") {
-        await addToCart(bundle.id, 1);
-      } else {
-        await addBundleToCart(bundle.id, 1);
-      }
+      await addBundleToCart(bundle.id, 1);
     } catch {
       toast.error("Could not add combo to cart. Please try again.");
     } finally {
@@ -193,11 +157,15 @@ const Bundles = () => {
     }
   };
 
+  const hasValuePacks = bundles.some((b) => b.is_value_pack);
+  const displayedBundles =
+    filterMode === "value_packs" ? bundles.filter((b) => b.is_value_pack) : bundles;
+
   return (
     <div className="min-h-screen bg-background">
       <SEOHead
         title="Super Saver Bundles & Combos"
-        description="Discover curated Ayurvedic superfood combos and daily wellness bundles. Save more with plant-powered nutrition sets."
+        description="Discover curated Ayurvedic superfood combos and daily wellness value packs. Save more with plant-powered nutrition sets."
         url="https://leafandkernel.com/bundles"
       />
       <Header />
@@ -212,19 +180,44 @@ const Bundles = () => {
               Curated Superfood Combos
             </h1>
             <p className="text-primary-foreground/80 mt-2 max-w-lg mx-auto text-sm md:text-base">
-              Synergistic Ayurvedic combinations crafted for daily health routines — with built-in bundle savings.
+              Synergistic Ayurvedic combinations &amp; multi-pack value bundles — with built-in savings.
             </p>
           </div>
         </div>
 
         <div className="container py-8 md:py-12">
-          <nav className="flex items-center gap-2 text-xs md:text-sm text-muted-foreground mb-8">
-            <Link to="/" className="hover:text-secondary">Home</Link>
-            <ChevronRight size={14} />
-            <Link to="/shop" className="hover:text-secondary">Shop</Link>
-            <ChevronRight size={14} />
-            <span className="text-foreground font-medium">Bundles &amp; Combos</span>
-          </nav>
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+            <nav className="flex items-center gap-2 text-xs md:text-sm text-muted-foreground">
+              <Link to="/" className="hover:text-secondary">Home</Link>
+              <ChevronRight size={14} />
+              <Link to="/shop" className="hover:text-secondary">Shop</Link>
+              <ChevronRight size={14} />
+              <span className="text-foreground font-medium">Bundles &amp; Combos</span>
+            </nav>
+
+            {hasValuePacks && (
+              <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("all")}
+                  className={`px-3 py-1.5 rounded-md transition-colors ${
+                    filterMode === "all" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All Combos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("value_packs")}
+                  className={`px-3 py-1.5 rounded-md transition-colors ${
+                    filterMode === "value_packs" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Value Packs
+                </button>
+              </div>
+            )}
+          </div>
 
           {loading ? (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -245,12 +238,12 @@ const Bundles = () => {
                 <RefreshCw size={15} /> Try Again
               </button>
             </div>
-          ) : bundles.length === 0 ? (
+          ) : displayedBundles.length === 0 ? (
             <div className="text-center py-16 bg-muted/50 rounded-2xl max-w-md mx-auto p-8 border border-border">
               <Package size={48} className="text-muted-foreground mx-auto mb-4" />
               <h2 className="text-xl font-heading font-bold text-foreground">No Active Combos Currently</h2>
               <p className="text-muted-foreground text-sm mt-2">
-                Our seasonal bundles are being updated. Explore our full catalog of single-origin superfoods in the shop.
+                Our seasonal bundles are being updated. Explore our catalog of single-origin superfoods in the shop.
               </p>
               <Link
                 to="/shop"
@@ -261,7 +254,7 @@ const Bundles = () => {
             </div>
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {bundles.map((bundle, i) => {
+              {displayedBundles.map((bundle, i) => {
                 const savings = Math.max(0, Number(bundle.original_total) - Number(bundle.bundle_price));
                 const discountPct =
                   bundle.original_total > Number(bundle.bundle_price) && bundle.original_total > 0
@@ -269,7 +262,7 @@ const Bundles = () => {
                     : 0;
                 const isAdding = addingId === bundle.id;
                 const heroImg = bundle.image_url || bundle.items[0]?.product?.image_url || null;
-                const heroSlug = bundle.kind === "combo_product" ? bundle.slug : bundle.items[0]?.product?.slug || bundle.slug;
+                const heroSlug = bundle.items[0]?.product?.slug || bundle.slug;
                 const unpurchasable = Boolean(bundle.hasUnavailableItem || bundle.outOfStock);
 
                 return (
@@ -294,20 +287,17 @@ const Bundles = () => {
                             Save {discountPct}% (₹{savings.toFixed(0)})
                           </span>
                         )}
+                        {bundle.is_value_pack && (
+                          <span className="absolute top-3 right-3 bg-primary/90 text-primary-foreground text-[11px] font-semibold px-2.5 py-1 rounded-full">
+                            Value Pack
+                          </span>
+                        )}
                       </div>
 
                       <div className="p-6">
-                        {bundle.kind === "combo_product" ? (
-                          <Link to={`/product/${bundle.slug}`}>
-                            <h2 className="text-xl font-heading font-bold text-foreground mb-2 hover:text-secondary transition-colors">
-                              {bundle.name}
-                            </h2>
-                          </Link>
-                        ) : (
-                          <h2 className="text-xl font-heading font-bold text-foreground mb-2">
-                            {bundle.name}
-                          </h2>
-                        )}
+                        <h2 className="text-xl font-heading font-bold text-foreground mb-2">
+                          {bundle.name}
+                        </h2>
                         {bundle.description && (
                           <p className="text-muted-foreground text-xs md:text-sm line-clamp-2 mb-4">
                             {bundle.description}
@@ -332,22 +322,6 @@ const Bundles = () => {
                                   <span className="text-muted-foreground font-medium shrink-0">
                                     Qty: {item.quantity} · ₹{Number(item.product.price).toFixed(0)}
                                   </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        {bundle.kind === "combo_product" && bundle.fallbackLines && bundle.fallbackLines.length > 0 && (
-                          <div className="border-t border-border pt-4 mb-4">
-                            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2.5">
-                              Included in this Pack:
-                            </p>
-                            <ul className="space-y-1.5">
-                              {bundle.fallbackLines.map((line) => (
-                                <li key={line} className="flex items-center gap-2 text-xs text-foreground">
-                                  <Check size={14} className="text-secondary shrink-0" />
-                                  <span>{line}</span>
                                 </li>
                               ))}
                             </ul>

@@ -29,6 +29,7 @@ const Quiz = () => {
   const previewParam = searchParams.get("preview") === "draft";
 
   const [isStaffPreviewAllowed, setIsStaffPreviewAllowed] = useState(false);
+  const [roleChecked, setRoleChecked] = useState(!previewParam);
   const [step, setStep] = useState(0);
   const [quizConfig, setQuizConfig] = useState<QuizConfig>(DEFAULT_QUIZ_CONFIG);
   const [isDraftPreview, setIsDraftPreview] = useState(false);
@@ -45,19 +46,28 @@ const Quiz = () => {
   useEffect(() => {
     if (!previewParam || !user?.id) {
       setIsStaffPreviewAllowed(false);
+      setRoleChecked(true);
       return;
     }
+    let active = true;
+    setRoleChecked(false);
     supabase
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
       .then(({ data }) => {
+        if (!active) return;
         const roles = (data || []).map((r: any) => r.role);
         setIsStaffPreviewAllowed(hasAnyCmsRole(roles));
+        setRoleChecked(true);
       });
+    return () => {
+      active = false;
+    };
   }, [previewParam, user?.id]);
 
   const loadQuizSetup = useCallback(async () => {
+    if (previewParam && !roleChecked) return;
     setLoadingSetup(true);
     setSetupError(null);
     try {
@@ -73,13 +83,15 @@ const Quiz = () => {
     } finally {
       setLoadingSetup(false);
     }
-  }, [previewParam, isStaffPreviewAllowed]);
+  }, [previewParam, roleChecked, isStaffPreviewAllowed]);
 
   useEffect(() => {
     loadQuizSetup();
   }, [loadQuizSetup]);
 
-  const steps = quizConfig.steps && quizConfig.steps.length > 0 ? quizConfig.steps : DEFAULT_QUIZ_CONFIG.steps;
+  const configuredSteps = quizConfig.steps && quizConfig.steps.length > 0 ? quizConfig.steps : DEFAULT_QUIZ_CONFIG.steps;
+  const enabledSteps = configuredSteps.filter((s) => s.enabled !== false);
+  const steps = enabledSteps.length > 0 ? enabledSteps : configuredSteps;
   const totalSteps = steps.length;
   const activeStep = steps[Math.min(step, totalSteps - 1)];
 

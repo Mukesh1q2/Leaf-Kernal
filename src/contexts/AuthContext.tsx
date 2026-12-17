@@ -27,7 +27,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     let active = true;
     const tryClaimPendingReferral = async (nextUser: User) => {
       if (typeof window === "undefined") return;
-      const fromStorage = sessionStorage.getItem("lk_referral_code");
+      const fromStorage =
+        sessionStorage.getItem("lk_referral_code") || localStorage.getItem("lk_referral_code");
       const fromMeta =
         typeof nextUser.user_metadata?.pending_referral_code === "string"
           ? nextUser.user_metadata.pending_referral_code.trim().toUpperCase()
@@ -35,6 +36,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const pendingCode = fromStorage || fromMeta;
       if (pendingCode) {
         sessionStorage.removeItem("lk_referral_code");
+        localStorage.removeItem("lk_referral_code");
         try {
           await supabase.rpc("claim_referral", { p_code: pendingCode });
           if (fromMeta) {

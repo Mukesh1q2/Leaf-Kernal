@@ -88,10 +88,19 @@ const Shop = () => {
     setFetchError(null);
     try {
       const [{ data: prods, error: pErr }, { data: cats, error: cErr }, { data: cons, error: hErr }, { data: bannerData, error: bErr }, activePromos] = await Promise.all([
-        supabase.from("products").select("*").eq("is_active", true),
-        supabase.from("categories").select("*").eq("is_active", true).order("sort_order"),
+        supabase
+          .from("products")
+          .select("*, category:categories(id, slug, is_active)")
+          .eq("is_active", true),
+        supabase.from("categories").select("*").eq("is_active", true).order("sort_order").order("name"),
         supabase.from("health_concerns").select("*").eq("is_active", true).order("sort_order"),
-        supabase.from("banners").select("*").eq("position", "promo").eq("is_active", true).order("sort_order"),
+        supabase
+          .from("banners")
+          .select("*")
+          .eq("position", "promo")
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: false }),
         fetchStorefrontPromotions(),
       ]);
       if (pErr) console.error("Error fetching products:", pErr);
@@ -101,8 +110,16 @@ const Shop = () => {
       if (pErr && !prods) {
         setFetchError("Unable to load product catalog. Please try again later.");
       }
-      setProducts(prods || []);
-      setCategories(cats || []);
+
+      const visibleCategories = (cats || []).filter((c: any) => c.slug !== "bundles");
+      const visibleProducts = (prods || []).filter((p: any) => {
+        if (!p.category_id) return true;
+        if (!p.category) return true;
+        return p.category.is_active !== false && p.category.slug !== "bundles";
+      });
+
+      setProducts(visibleProducts);
+      setCategories(visibleCategories);
       setConcerns(filterActiveStorefrontConcerns(cons || []));
       setPromotions(activePromos || []);
 
@@ -199,7 +216,7 @@ const Shop = () => {
 
         <div className="container py-5 md:py-8">
           {promoBanner && (
-              <div className="mb-6 flex flex-col items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-gradient-to-r from-primary/10 via-secondary/10 to-primary/5 p-4 shadow-sm md:mb-8 md:flex-row md:gap-6 md:p-8">
+            <div className="mb-6 flex flex-col items-center justify-between gap-4 overflow-hidden rounded-2xl border border-border bg-gradient-to-r from-primary/10 via-secondary/10 to-primary/5 p-4 shadow-sm md:mb-8 md:flex-row md:gap-6 md:p-8">
               <div className="space-y-2 text-center md:text-left max-w-2xl">
                 <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-secondary text-secondary-foreground">
                   Featured Promotion

@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 import {
   AnnouncementBarConfig,
   AnnouncementDisplayMode,
@@ -81,6 +82,7 @@ export const AdminAnnouncements = () => {
 
   // Active form state
   const [form, setForm] = useState<AnnouncementBarConfig>({ ...DEFAULT_ANNOUNCEMENT_BAR });
+  const [savedBaseline, setSavedBaseline] = useState<AnnouncementBarConfig>({ ...DEFAULT_ANNOUNCEMENT_BAR });
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [displayMode, setDisplayMode] = useState<AnnouncementDisplayMode>("rotate");
   const [rotationSeconds, setRotationSeconds] = useState<number>(6);
@@ -88,6 +90,11 @@ export const AdminAnnouncements = () => {
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const editorCardRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isDirty = useMemo(
+    () => isCreatingNew || JSON.stringify(form) !== JSON.stringify(savedBaseline),
+    [form, savedBaseline, isCreatingNew]
+  );
 
   const { toast } = useToast();
 
@@ -110,10 +117,13 @@ export const AdminAnnouncements = () => {
           (editingId && annList.find((a) => a.id === editingId)) ||
           annList[0];
         setForm(target);
+        setSavedBaseline(target);
         setEditingId(target.id);
         setIsCreatingNew(false);
       } else {
-        setForm({ ...DEFAULT_ANNOUNCEMENT_BAR, id: "" });
+        const blank = { ...DEFAULT_ANNOUNCEMENT_BAR, id: "" };
+        setForm(blank);
+        setSavedBaseline(blank);
         setEditingId(null);
         setIsCreatingNew(true);
       }
@@ -228,6 +238,14 @@ export const AdminAnnouncements = () => {
     }
 
     const savedId = res.data?.id || toSave.id;
+    await logAdminActivity({
+      action: isCreatingNew ? "create" : toSave.status === "published" ? "publish" : "update",
+      entityType: "announcement",
+      entityId: savedId || null,
+      summary: `${isCreatingNew ? "Created" : "Updated"} announcement "${toSave.name}" (${toSave.status})`,
+      before: isCreatingNew ? null : savedBaseline,
+      after: res.data || toSave,
+    });
     toast({
       title: toSave.status === "published" ? "Announcement Published!" : "Saved as Draft",
       description:
@@ -238,7 +256,9 @@ export const AdminAnnouncements = () => {
 
     setIsCreatingNew(false);
     if (savedId) setEditingId(savedId);
-    setForm(res.data || toSave);
+    const nextState = res.data || toSave;
+    setForm(nextState);
+    setSavedBaseline(nextState);
     await loadData(savedId);
   };
 
@@ -250,6 +270,12 @@ export const AdminAnnouncements = () => {
       toast({ title: "Failed to save display settings", description: res.error, variant: "destructive" });
       return;
     }
+    await logAdminActivity({
+      action: "update",
+      entityType: "site_settings",
+      summary: `Updated announcement display mode to "${displayMode}" (${rotationSeconds}s interval)`,
+      after: { displayMode, rotationSeconds },
+    });
     toast({ title: "Multi-announcement bar settings updated" });
   };
 
@@ -265,6 +291,7 @@ export const AdminAnnouncements = () => {
     setIsCreatingNew(true);
     setEditingId(null);
     setForm(newConfig);
+    setSavedBaseline(newConfig);
     setScheduleError(null);
     toast({
       title: "Creating new announcement draft",
@@ -277,9 +304,14 @@ export const AdminAnnouncements = () => {
   };
 
   const handleSelectAnnouncement = (item: AnnouncementBarConfig) => {
+    if (isDirty && item.id !== editingId) {
+      const ok = window.confirm("Discard your unsaved announcement changes and switch?");
+      if (!ok) return;
+    }
     setIsCreatingNew(false);
     setEditingId(item.id);
     setForm(item);
+    setSavedBaseline(item);
     setScheduleError(null);
   };
 
@@ -295,6 +327,12 @@ export const AdminAnnouncements = () => {
       if (!res.success) {
         throw new Error(res.error || "Failed to delete announcement");
       }
+      await logAdminActivity({
+        action: "delete",
+        entityType: "announcement",
+        entityId: deleteTargetId,
+        summary: "Deleted storefront announcement",
+      });
       toast({ title: "Announcement deleted" });
       if (editingId === deleteTargetId) setEditingId(null);
       await loadData();
@@ -575,7 +613,7 @@ export const AdminAnnouncements = () => {
               >
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-center">
                   <div className="flex items-center gap-1.5 font-medium">
-                    <Sparkles className="h-3.5 w-3.5 text-secondary animate-pulse shrink-0" aria-hidden="true" />
+                    <Sparkles className="h-3.5 w-3.5 text-secondary motion-safe:animate-pulse shrink-0" aria-hidden="true" />
                     <span>{livePreview.announcement_copy}</span>
                   </div>
 
@@ -638,6 +676,38 @@ export const AdminAnnouncements = () => {
       </Card>
 
       {/* CONFIGURATION FORM */}
+      <div ref={editorCardRef} className="space-y-4">
+        {(isCreatingNew || isDirty) && (
+          <div
+            role="status"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {isCreatingNew
+                  ? "New unsaved announcement draft — customize below, then click Save as Draft or Publish."
+                  : "You have unsaved edits in this announcement."}
+              </span>
+            </div>
+            {isCreatingNew && announcements.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setIsCreatingNew(false);
+                  setEditingId(announcements[0].id);
+                  setForm(announcements[0]);
+                  setSavedBaseline(announcements[0]);
+                }}
+              >
+                Cancel Draft
+              </Button>
+            )}
+          </div>
+        )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Card 1: Core Controls & Message */}
         <Card>
@@ -1039,6 +1109,7 @@ export const AdminAnnouncements = () => {
             )}
           </CardContent>
         </Card>
+      </div>
       </div>
 
       {/* Bottom Save Bar */}

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { fetchStoreSettings } from "@/hooks/useStoreSettings";
 
 export interface PincodeVerificationResult {
   available: boolean;
@@ -7,12 +8,17 @@ export interface PincodeVerificationResult {
   state?: string;
   cod_available?: boolean;
   estimated_days?: number;
-  source: "store_override" | "postal_registry" | "zone_estimate" | "invalid";
+  source: "store_override" | "postal_registry" | "zone_estimate" | "disabled_manual_check" | "invalid";
   isEstimate: boolean;
+  verificationRequired?: boolean;
   message?: string;
 }
 
 const pincodeCache = new Map<string, PincodeVerificationResult>();
+
+export function clearPincodeCache(): void {
+  pincodeCache.clear();
+}
 
 export function isValidIndianPincode(pincode: string): boolean {
   return /^[1-9][0-9]{5}$/.test(pincode.trim());
@@ -89,6 +95,29 @@ export async function verifyDeliveryPincode(rawPincode: string): Promise<Pincode
       isEstimate: false,
       message: "Please enter a valid 6-digit Indian PIN code (cannot start with 0).",
     };
+  }
+
+  // 0. Check global pincode verification switch before consulting cache
+  try {
+    const settings = await fetchStoreSettings();
+    if (settings.pincode_check_enabled === false) {
+      const zone = getZoneFallback(cleanPin);
+      return {
+        available: true,
+        pincode: cleanPin,
+        city: zone.state,
+        state: "Manual Verification",
+        cod_available: true,
+        estimated_days: zone.days,
+        source: "disabled_manual_check",
+        isEstimate: true,
+        verificationRequired: true,
+        message:
+          "PIN verification check is currently paused — your address will be saved and delivery serviceability will be confirmed manually by staff.",
+      };
+    }
+  } catch {
+    // Fall through if site_settings is temporarily unreachable
   }
 
   if (pincodeCache.has(cleanPin)) {

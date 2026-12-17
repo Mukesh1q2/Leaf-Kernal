@@ -32,7 +32,9 @@ const Auth = () => {
   const [referralCode, setReferralCode] = useState(() => {
     return (
       searchParams.get("ref") ||
-      (typeof window !== "undefined" ? sessionStorage.getItem("lk_referral_code") || "" : "")
+      (typeof window !== "undefined"
+        ? sessionStorage.getItem("lk_referral_code") || localStorage.getItem("lk_referral_code") || ""
+        : "")
     );
   });
 
@@ -41,16 +43,21 @@ const Auth = () => {
     if (refParam) {
       const clean = refParam.trim().toUpperCase();
       sessionStorage.setItem("lk_referral_code", clean);
+      localStorage.setItem("lk_referral_code", clean);
       setReferralCode(clean);
     }
   }, [searchParams]);
 
   const handleClaimReferral = async () => {
-    const code = referralCode.trim() || sessionStorage.getItem("lk_referral_code");
+    const code =
+      referralCode.trim() ||
+      sessionStorage.getItem("lk_referral_code") ||
+      localStorage.getItem("lk_referral_code");
     if (!code) return;
     try {
       await supabase.rpc("claim_referral", { p_code: code });
       sessionStorage.removeItem("lk_referral_code");
+      localStorage.removeItem("lk_referral_code");
     } catch (e) {
       console.warn("Could not link referral code:", e);
     }

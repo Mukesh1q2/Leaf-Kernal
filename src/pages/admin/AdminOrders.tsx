@@ -35,7 +35,7 @@ import {
 
 const ORDERS_PAGE_SIZE = 25;
 const ORDER_LIST_COLUMNS =
-  "id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, stripe_session_id, coupon_code, created_at, customer_email_status, customer_email_sent_at, customer_email_error, admin_email_status, admin_email_sent_at, admin_email_error";
+  "id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, stripe_session_id, coupon_code, manual_serviceability_review, created_at, customer_email_status, customer_email_sent_at, customer_email_error, admin_email_status, admin_email_sent_at, admin_email_error";
 
 const AdminOrders = () => {
   const { isAdmin } = useCmsAuth();
@@ -616,6 +616,11 @@ const AdminOrders = () => {
                         </span>
                         {o.status === "refunded" && o.refund_id && (
                           <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{o.refund_id}</div>
+                        )}
+                        {o.manual_serviceability_review && (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            Manual PIN Check
+                          </div>
                         )}
                       </TableCell>
                       <TableCell>

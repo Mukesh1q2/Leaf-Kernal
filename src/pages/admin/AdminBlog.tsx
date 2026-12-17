@@ -16,9 +16,11 @@ import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog"
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
+import ImageUpload from "@/components/admin/ImageUpload";
+import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const RichTextEditor = lazy(() => import("@/components/RichTextEditor"));
-const emptyForm = { title: "", slug: "", excerpt: "", content: "", category: "", image_url: "", is_published: false, scheduled_at: "" };
+const emptyForm = { title: "", slug: "", excerpt: "", content: "", category: "", image_url: "", featured_image_alt: "", is_published: false, scheduled_at: "" };
 
 const AdminBlog = () => {
   const [posts, setPosts] = useState<any[]>([]);
@@ -69,6 +71,7 @@ const AdminBlog = () => {
       content: p.content || "",
       category: p.category || "",
       image_url: p.image_url || "",
+      featured_image_alt: p.featured_image_alt || "",
       is_published: p.is_published,
       scheduled_at: toDateTimeLocalInput(p.scheduled_at),
     });
@@ -100,6 +103,7 @@ const AdminBlog = () => {
       content: form.content || "",
       category: form.category?.trim() || null,
       image_url: form.image_url?.trim() || null,
+      featured_image_alt: form.featured_image_alt?.trim() || null,
       is_published: form.is_published,
       published_at: form.is_published ? originalPublishedAt || new Date().toISOString() : null,
       scheduled_at: scheduledAtIso,
@@ -113,6 +117,13 @@ const AdminBlog = () => {
         return;
       }
       saveRevision("blog_post", editId, payload.title, payload);
+      await logAdminActivity({
+        action: "update",
+        entityType: "blog_post",
+        entityId: editId,
+        summary: `Updated blog post "${payload.title}"`,
+        after: { title: payload.title, slug: payload.slug, is_published: payload.is_published },
+      });
       toast({ title: "Post updated successfully" });
     } else {
       const { data, error } = await supabase.from("blog_posts").insert(payload).select().single();
@@ -121,7 +132,16 @@ const AdminBlog = () => {
         toast({ title: "Failed to create blog post", description: error.message, variant: "destructive" });
         return;
       }
-      if (data) saveRevision("blog_post", data.id, payload.title, payload);
+      if (data) {
+        saveRevision("blog_post", data.id, payload.title, payload);
+        await logAdminActivity({
+          action: "create",
+          entityType: "blog_post",
+          entityId: data.id,
+          summary: `Created blog post "${payload.title}"`,
+          after: { title: payload.title, slug: payload.slug, is_published: payload.is_published },
+        });
+      }
       toast({ title: "Post created successfully" });
     }
 
@@ -139,6 +159,12 @@ const AdminBlog = () => {
     if (error) {
       toast({ title: "Failed to toggle status", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: !current ? "publish" : "unpublish",
+        entityType: "blog_post",
+        entityId: id,
+        summary: !current ? "Published blog post" : "Moved blog post to draft",
+      });
       toast({ title: !current ? "Post published live" : "Post moved to drafts" });
       fetchPosts();
     }
@@ -163,6 +189,12 @@ const AdminBlog = () => {
     if (error) {
       toast({ title: "Failed to delete post", description: error.message, variant: "destructive" });
     } else {
+      await logAdminActivity({
+        action: "delete",
+        entityType: "blog_post",
+        entityId: deleteDialog.postId,
+        summary: `Deleted blog post "${deleteDialog.postTitle}"`,
+      });
       toast({ title: "Post deleted successfully" });
       fetchPosts();
     }
@@ -236,10 +268,31 @@ const AdminBlog = () => {
             <div>
               <Label>Content</Label>
               <Suspense fallback={<div className="h-40 rounded-md border border-border bg-muted/40 animate-pulse" />}>
-                <RichTextEditor content={form.content} onChange={(html) => setForm({ ...form, content: html })} placeholder="Write your blog post..." />
+                <RichTextEditor
+                  content={form.content}
+                  onChange={(html) => setForm({ ...form, content: html })}
+                  placeholder="Write your blog post..."
+                  imageFolder="blog"
+                />
               </Suspense>
             </div>
-            <div><Label>Image URL</Label><Input value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} placeholder="https://..." /></div>
+            <div>
+              <Label className="mb-1.5 block">Featured Image</Label>
+              <ImageUpload
+                value={form.image_url}
+                onChange={(url) => setForm({ ...form, image_url: url })}
+                folder="blog"
+              />
+            </div>
+            <div>
+              <Label htmlFor="blog-featured-alt">Featured Image Alt Text</Label>
+              <Input
+                id="blog-featured-alt"
+                value={form.featured_image_alt}
+                onChange={(e) => setForm({ ...form, featured_image_alt: e.target.value })}
+                placeholder="Describe the featured image for accessibility & SEO"
+              />
+            </div>
             <div><Label>Schedule Publish</Label><Input type="datetime-local" value={form.scheduled_at} onChange={(e) => setForm({ ...form, scheduled_at: e.target.value })} /><p className="text-xs text-muted-foreground mt-1">Leave empty to publish immediately when toggled</p></div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_published} onChange={(e) => setForm({ ...form, is_published: e.target.checked })} /> Published</label>
             <Button onClick={save} disabled={saving} className="w-full">
@@ -262,6 +315,7 @@ const AdminBlog = () => {
             content: payload.content || "",
             category: payload.category || "",
             image_url: payload.image_url || "",
+            featured_image_alt: payload.featured_image_alt || "",
             is_published: payload.is_published ?? false,
             scheduled_at: toDateTimeLocalInput(payload.scheduled_at),
           });
