@@ -34,12 +34,13 @@ export interface ServerConversionPayload {
 
 export interface ProviderCredentialSnapshot {
   provider:
-    | "google_analytics_4"
+    | "ga4"
     | "google_ads"
     | "google_merchant"
-    | "meta_pixel_capi"
-    | "meta_paid_ads"
-    | "meta_organic";
+    | "meta_pixel"
+    | "meta_capi"
+    | "meta_ads"
+    | "meta_social";
   configured: boolean;
   missingSecrets: string[];
   configuredEnvKeys: string[];
@@ -79,7 +80,7 @@ export function getProviderCredentialSnapshots(): ProviderCredentialSnapshot[] {
 
   return [
     {
-      provider: "google_analytics_4",
+      provider: "ga4",
       ...check(["GA4_MEASUREMENT_ID", "GA4_API_SECRET"]),
     },
     {
@@ -91,15 +92,19 @@ export function getProviderCredentialSnapshots(): ProviderCredentialSnapshot[] {
       ...check(["GOOGLE_GMC_MERCHANT_ID", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_REFRESH_TOKEN"]),
     },
     {
-      provider: "meta_pixel_capi",
+      provider: "meta_pixel",
+      ...check(["META_PIXEL_ID"]),
+    },
+    {
+      provider: "meta_capi",
       ...check(["META_PIXEL_ID", "META_CAPI_ACCESS_TOKEN"]),
     },
     {
-      provider: "meta_paid_ads",
+      provider: "meta_ads",
       ...check(["META_AD_ACCOUNT_ID", "META_SYSTEM_USER_TOKEN"]),
     },
     {
-      provider: "meta_organic",
+      provider: "meta_social",
       ...check(["META_PAGE_ID", "IG_BUSINESS_ACCOUNT_ID", "META_SYSTEM_USER_TOKEN"]),
     },
   ];

@@ -51,15 +51,16 @@ export interface MarketingApprovalRequest {
   request_type:
     | "campaign_publish"
     | "ad_spend_change"
-    | "organic_publish"
+    | "social_publish"
     | "product_delete"
     | "test_order_cleanup"
-    | "permission_change";
+    | "delegation_change";
   entity_type: string;
-  entity_id: string;
-  entity_label: string;
+  entity_id: string | null;
+  entity_label: string | null;
   payload: Record<string, any>;
-  reason: string | null;
+  request_reason?: string | null;
+  decision_note?: string | null;
   status: "pending" | "approved" | "rejected" | "executed" | "cancelled";
   requested_by: string;
   requested_by_email: string | null;

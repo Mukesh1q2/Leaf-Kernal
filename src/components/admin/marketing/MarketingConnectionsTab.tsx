@@ -79,12 +79,12 @@ export function MarketingConnectionsTab({ isMaster }: { isMaster: boolean }) {
       case "connected":
         return <Badge className="bg-green-100 text-green-800 border-green-300">Connected</Badge>;
       case "pending_review":
+      case "sandbox":
         return <Badge className="bg-amber-100 text-amber-800 border-amber-300">Pending Review</Badge>;
-      case "missing_credentials":
       case "error":
         return <Badge variant="destructive">Needs Setup</Badge>;
       default:
-        return <Badge variant="secondary">Disconnected</Badge>;
+        return <Badge variant="secondary">Not Connected</Badge>;
     }
   };
 
@@ -138,7 +138,7 @@ export function MarketingConnectionsTab({ isMaster }: { isMaster: boolean }) {
                 <div className="space-y-1 text-muted-foreground">
                   <p>
                     <strong className="text-foreground">Approval / OAuth Scope:</strong>{" "}
-                    {item.approval_requirement || "Standard OAuth / API access"}
+                    {item.blocking_reason || item.platform_approval_status || "Standard OAuth / API access"}
                   </p>
                   <p>
                     <strong className="text-foreground">Last Sync:</strong>{" "}
@@ -178,7 +178,7 @@ export function MarketingConnectionsTab({ isMaster }: { isMaster: boolean }) {
                       <Play className="h-3 w-3 mr-1" />
                       {busyProvider === item.provider ? "Checking..." : "Test / Validate"}
                     </Button>
-                    {item.connection_status !== "disconnected" && (
+                    {item.connection_status !== "not_connected" && (
                       <Button
                         size="sm"
                         variant="ghost"

@@ -146,7 +146,7 @@ export function MarketingAccessTab({
 
     const { error } = await (supabase.rpc as any)("review_marketing_approval", {
       p_request_id: req.id,
-      p_decision: decision,
+      p_decision: decision === "approved" ? "approve" : "reject",
       p_note: decision === "approved" ? "Approved by reviewer" : "Rejected during review",
     });
     if (error) {

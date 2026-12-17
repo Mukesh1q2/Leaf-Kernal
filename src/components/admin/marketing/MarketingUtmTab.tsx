@@ -107,7 +107,8 @@ export function MarketingUtmTab({ canRead, canEdit }: { canRead: boolean; canEdi
     setSaving(true);
     try {
       const payload = {
-        label: label.trim() || `${normalizeUtmToken(source)} / ${normalizeUtmToken(campaign)}`,
+        name: label.trim() || `${normalizeUtmToken(source)} / ${normalizeUtmToken(campaign)}`,
+        destination_type: targetKind,
         destination_path: destinationPath,
         utm_source: normalizeUtmToken(source),
         utm_medium: normalizeUtmToken(medium),
@@ -123,7 +124,7 @@ export function MarketingUtmTab({ canRead, canEdit }: { canRead: boolean; canEdi
         action: "create",
         entityType: "marketing_utm_link",
         entityId: payload.utm_campaign,
-        summary: `Saved tracked UTM link "${payload.label}" (${payload.utm_source}/${payload.utm_medium})`,
+        summary: `Saved tracked UTM link "${payload.name}" (${payload.utm_source}/${payload.utm_medium})`,
       });
       toast({ title: "UTM Link Saved", description: "Ready to copy and use in your campaign." });
       setLabel("");
@@ -299,7 +300,7 @@ export function MarketingUtmTab({ canRead, canEdit }: { canRead: boolean; canEdi
               ) : (
                 links.map((l) => (
                   <TableRow key={l.id}>
-                    <TableCell className="text-xs font-medium">{l.label}</TableCell>
+                    <TableCell className="text-xs font-medium">{l.name || l.label}</TableCell>
                     <TableCell className="text-xs">
                       <Badge variant="outline" className="text-[11px]">{l.utm_source} / {l.utm_medium}</Badge>
                     </TableCell>

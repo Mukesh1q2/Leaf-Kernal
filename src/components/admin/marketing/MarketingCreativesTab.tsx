@@ -15,10 +15,12 @@ import { logAdminActivity } from "@/lib/adminActivityLog";
 import { useAuth } from "@/contexts/AuthContext";
 
 const PLACEMENT_OPTIONS = [
-  { value: "ig_feed", label: "Instagram / Facebook Feed (1:1 / 4:5)" },
-  { value: "ig_story_reel", label: "Instagram Story / Reel (9:16 Vertical)" },
+  { value: "instagram_feed", label: "Instagram Feed (1:1 / 4:5)" },
+  { value: "instagram_reel", label: "Instagram Reel (9:16 Vertical)" },
+  { value: "facebook_feed", label: "Facebook Feed (1:1 / 4:5)" },
+  { value: "stories", label: "Instagram / Facebook Stories (9:16)" },
   { value: "google_shopping", label: "Google Shopping / Search Card" },
-  { value: "whatsapp_promo", label: "WhatsApp Catalog / Broadcast" },
+  { value: "whatsapp_broadcast", label: "WhatsApp Catalog / Broadcast" },
 ];
 
 export function MarketingCreativesTab({ canRead, canEdit }: { canRead: boolean; canEdit: boolean }) {
@@ -31,7 +33,7 @@ export function MarketingCreativesTab({ canRead, canEdit }: { canRead: boolean; 
   const [saving, setSaving] = useState(false);
 
   const [title, setTitle] = useState("");
-  const [placement, setPlacement] = useState("ig_feed");
+  const [placement, setPlacement] = useState("instagram_feed");
   const [productId, setProductId] = useState<string>("none");
   const [bundleId, setBundleId] = useState<string>("none");
   const [mediaUrl, setMediaUrl] = useState("");
@@ -79,8 +81,12 @@ export function MarketingCreativesTab({ canRead, canEdit }: { canRead: boolean; 
 
   const saveCreative = async () => {
     if (!canEdit) return;
-    if (!title.trim() || !headline.trim()) {
-      toast({ title: "Required fields", description: "Creative title and headline are required.", variant: "destructive" });
+    if (!title.trim() || !headline.trim() || !primaryText.trim() || (!mediaUrl.trim() && !videoUrl.trim())) {
+      toast({
+        title: "Required fields",
+        description: "Creative title, headline, primary text, and an image or video URL are required.",
+        variant: "destructive",
+      });
       return;
     }
     if (hasClaimWarning) {
@@ -99,13 +105,14 @@ export function MarketingCreativesTab({ canRead, canEdit }: { canRead: boolean; 
         placement,
         product_id: productId !== "none" ? productId : null,
         bundle_id: bundleId !== "none" ? bundleId : null,
-        media_url: mediaUrl || null,
-        video_url: videoUrl.trim() || null,
+        media_url: mediaUrl.trim() || videoUrl.trim(),
+        media_type: videoUrl.trim() && !mediaUrl.trim() ? "video" : "image",
         headline: headline.trim(),
-        primary_text: primaryText.trim() || null,
+        primary_text: primaryText.trim(),
         description: description.trim() || null,
         cta_label: ctaLabel,
-        status: "approved",
+        compliance_checked: true,
+        is_approved: true,
         created_by: user?.id || null,
       };
       const { error } = await supabase.from("marketing_creatives" as any).insert(payload);
@@ -282,13 +289,13 @@ export function MarketingCreativesTab({ canRead, canEdit }: { canRead: boolean; 
               <div className="px-3 py-2 flex items-center justify-between border-b text-xs">
                 <span className="font-semibold">Leaf &amp; Kernel</span>
                 <Badge variant="outline" className="text-[10px]">
-                  {placement === "ig_story_reel" ? "9:16 Story" : "Feed Card"}
+                  {placement === "instagram_reel" || placement === "stories" ? "9:16 Vertical" : "Feed Card"}
                 </Badge>
               </div>
               <div className="px-3 py-2 text-xs text-foreground line-clamp-2">
                 {primaryText || "Your engaging botanical caption will preview right here..."}
               </div>
-              <div className={`bg-muted flex items-center justify-center overflow-hidden ${placement === "ig_story_reel" ? "aspect-[9/12]" : "aspect-square"}`}>
+              <div className={`bg-muted flex items-center justify-center overflow-hidden ${placement === "instagram_reel" || placement === "stories" ? "aspect-[9/12]" : "aspect-square"}`}>
                 {mediaUrl ? (
                   <img src={mediaUrl} alt="Creative preview" className="w-full h-full object-cover" />
                 ) : (

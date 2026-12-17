@@ -96,7 +96,7 @@ serve(async (req) => {
 
       const { data: integrations, error: intErr } = await supabase
         .from("marketing_integrations")
-        .select("id, provider, display_name, connection_status, account_identity, granted_permissions, approval_requirement, last_sync_at, last_sync_error, sync_metadata, updated_at")
+        .select("provider, display_name, connection_status, account_identity, granted_scopes, platform_approval_status, billing_owner_note, blocking_reason, last_sync_at, last_sync_error, config, updated_at")
         .order("provider");
       if (intErr) throw intErr;
 
@@ -133,7 +133,7 @@ serve(async (req) => {
         await supabase
           .from("marketing_integrations")
           .update({
-            connection_status: "missing_credentials",
+            connection_status: "not_connected",
             last_sync_at: new Date().toISOString(),
             last_sync_error: blocker,
           })
@@ -142,13 +142,13 @@ serve(async (req) => {
         return json({
           success: false,
           provider,
-          connection_status: "missing_credentials",
+          connection_status: "not_connected",
           message: blocker,
         });
       }
 
       // Provider-specific safe sandbox/read-only validation
-      if (provider === "google_analytics_4") {
+      if (provider === "ga4") {
         const ga4Id = (Deno.env.get("GA4_MEASUREMENT_ID") || "").trim();
         const ga4Secret = (Deno.env.get("GA4_API_SECRET") || "").trim();
         const dbgResp = await fetch(
@@ -181,9 +181,21 @@ serve(async (req) => {
         return json({ success: ok, provider, connection_status: status, message: errMsg || `GA4 validated (${ga4Id})` });
       }
 
-      if (provider === "meta_pixel_capi") {
+      if (provider === "meta_capi" || provider === "meta_pixel") {
         const pixelId = (Deno.env.get("META_PIXEL_ID") || "").trim();
         const metaToken = (Deno.env.get("META_CAPI_ACCESS_TOKEN") || "").trim();
+        if (provider === "meta_pixel" && !metaToken) {
+          await supabase
+            .from("marketing_integrations")
+            .update({
+              connection_status: "connected",
+              account_identity: `Pixel ${pixelId}`,
+              last_sync_at: new Date().toISOString(),
+              last_sync_error: null,
+            })
+            .eq("provider", "meta_pixel");
+          return json({ success: true, provider, connection_status: "connected", message: `Pixel ID ${pixelId} configured` });
+        }
         const resp = await fetch(
           `https://graph.facebook.com/v21.0/${encodeURIComponent(pixelId)}?fields=id,name`,
           { headers: { Authorization: `Bearer ${metaToken}` } }
@@ -270,10 +282,10 @@ serve(async (req) => {
       await supabase
         .from("marketing_integrations")
         .update({
-          connection_status: gmcConfigured ? "connected" : "missing_credentials",
+          connection_status: gmcConfigured ? "connected" : "not_connected",
           last_sync_at: new Date().toISOString(),
           last_sync_error: syncError,
-          sync_metadata: {
+          config: {
             eligible_products: eligible.length,
             flagged_issues: issues.length,
             checked_by: user.email || user.id,
@@ -317,8 +329,8 @@ serve(async (req) => {
       const capMap: Record<string, string> = {
         meta_ads: "marketing_meta_ads",
         google_ads: "marketing_google_ads",
-        ig_organic: "marketing_social_organic",
-        fb_organic: "marketing_social_organic",
+        instagram_organic: "marketing_social_organic",
+        facebook_organic: "marketing_social_organic",
       };
       const requiredCap = capMap[camp.channel] || "marketing_meta_ads";
 
@@ -345,37 +357,37 @@ serve(async (req) => {
       }
 
       // Compliance & target inventory checks
-      if (DISALLOWED_CLAIM_PATTERN.test(`${camp.name} ${camp.goal} ${camp.notes || ""}`)) {
+      if (DISALLOWED_CLAIM_PATTERN.test(`${camp.name} ${camp.goal} ${camp.landing_path || ""}`)) {
         return json({ error: "Prohibited medical/health claim wording detected in campaign details." }, 400);
       }
-      if (camp.target_type === "product" && camp.target_id) {
+      if (camp.product_id) {
         const { data: prod } = await supabase
           .from("products")
           .select("is_active, stock_quantity, name")
-          .eq("id", camp.target_id)
+          .eq("id", camp.product_id)
           .single();
         if (!prod || !prod.is_active || Number(prod.stock_quantity || 0) <= 0) {
-          return json({ error: `Target product "${prod?.name || camp.target_id}" is inactive or out of stock.` }, 400);
+          return json({ error: `Target product "${prod?.name || camp.product_id}" is inactive or out of stock.` }, 400);
         }
-      } else if (camp.target_type === "bundle" && camp.target_id) {
+      } else if (camp.bundle_id) {
         const { data: bnd } = await supabase
           .from("product_bundles")
           .select("is_active, name")
-          .eq("id", camp.target_id)
+          .eq("id", camp.bundle_id)
           .single();
         if (!bnd || !bnd.is_active) {
-          return json({ error: `Target bundle "${bnd?.name || camp.target_id}" is inactive.` }, 400);
+          return json({ error: `Target bundle "${bnd?.name || camp.bundle_id}" is inactive.` }, 400);
         }
       }
 
       // Verify platform OAuth credentials — NEVER fabricate a live ad status when platform credentials aren't connected!
       const providerLookup: Record<string, ProviderCredentialSnapshot["provider"]> = {
-        meta_ads: "meta_paid_ads",
+        meta_ads: "meta_ads",
         google_ads: "google_ads",
-        ig_organic: "meta_organic",
-        fb_organic: "meta_organic",
+        instagram_organic: "meta_social",
+        facebook_organic: "meta_social",
       };
-      const targetProvider = providerLookup[camp.channel] || "meta_paid_ads";
+      const targetProvider = providerLookup[camp.channel] || "meta_ads";
       const snap = getProviderCredentialSnapshots().find((s) => s.provider === targetProvider);
 
       if (!snap?.configured) {
@@ -385,7 +397,7 @@ serve(async (req) => {
           .update({
             status: "awaiting_approval",
             platform_status: "blocked_missing_credentials",
-            last_sync_error: blocker,
+            platform_error: blocker,
             updated_at: new Date().toISOString(),
           })
           .eq("id", campaignId);
@@ -405,8 +417,8 @@ serve(async (req) => {
         .update({
           status: "under_review",
           platform_status: "pending_platform_review",
-          submitted_by: user.id,
-          last_sync_error: null,
+          reviewed_by: isMaster ? user.id : camp.reviewed_by,
+          platform_error: null,
           updated_at: new Date().toISOString(),
         })
         .eq("id", campaignId);
@@ -439,7 +451,7 @@ serve(async (req) => {
       await supabase
         .from("marketing_integrations")
         .update({
-          connection_status: "disconnected",
+          connection_status: "not_connected",
           last_sync_error: null,
           updated_at: new Date().toISOString(),
         })

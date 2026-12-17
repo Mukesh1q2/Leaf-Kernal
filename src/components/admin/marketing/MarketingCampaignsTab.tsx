@@ -53,7 +53,7 @@ export function MarketingCampaignsTab({
 
   // Guided wizard fields
   const [name, setName] = useState("");
-  const [channel, setChannel] = useState<"meta_ads" | "google_ads" | "ig_organic" | "fb_organic">("meta_ads");
+  const [channel, setChannel] = useState<"meta_ads" | "google_ads" | "instagram_organic" | "facebook_organic">("meta_ads");
   const [goal, setGoal] = useState("Conversions (Purchases)");
   const [targetType, setTargetType] = useState<"product" | "bundle" | "collection" | "banner">("product");
   const [targetId, setTargetId] = useState("");
@@ -106,7 +106,7 @@ export function MarketingCampaignsTab({
   const channelCap = (ch: string): MarketingCapabilityKey =>
     ch === "google_ads"
       ? "marketing_google_ads"
-      : ch === "ig_organic" || ch === "fb_organic"
+      : ch === "instagram_organic" || ch === "facebook_organic"
       ? "marketing_social_organic"
       : "marketing_meta_ads";
 
@@ -124,7 +124,7 @@ export function MarketingCampaignsTab({
       if (!p) return "Select an active, in-stock product.";
       if (!p.is_active) return `Product "${p.name}" is inactive/draft and cannot be promoted.`;
       if (Number(p.stock_quantity || 0) <= 0) return `Product "${p.name}" is out of stock (0 units).`;
-      const recentUse = campaigns.filter((c) => c.target_id === p.id && ["submitted", "under_review", "eligible"].includes(c.status)).length;
+      const recentUse = campaigns.filter((c) => c.product_id === p.id && ["submitted", "under_review", "eligible"].includes(c.status)).length;
       if (recentUse > 0) {
         return `Note: "${p.name}" is already in ${recentUse} active/submitted campaign(s). Consider featuring another product too.`;
       }
@@ -175,20 +175,27 @@ export function MarketingCampaignsTab({
           : "/shop";
 
       const checklistReady = checkNoHealthClaims && checkVerifiedStock && checkNoQuizTargeting && !isTargetBlocked;
+      const couponObj = coupons.find((c) => c.code === couponCode);
       const payload = {
         name: name.trim(),
         channel,
         goal,
-        target_type: targetType,
-        target_id: targetId || null,
-        destination_url: destUrl,
+        product_id: targetType === "product" && targetId ? targetId : null,
+        bundle_id: targetType === "bundle" && targetId ? targetId : null,
+        banner_id: targetType === "banner" && targetId ? targetId : null,
+        coupon_id: couponCode !== "none" ? couponObj?.id || null : null,
         creative_id: creativeId !== "none" ? creativeId : null,
-        coupon_code: couponCode !== "none" ? couponCode : null,
-        daily_budget_inr: channel.includes("ads") ? Number(dailyBudget || 0) : null,
+        landing_path: destUrl,
+        daily_budget_inr: channel.includes("ads") ? Number(dailyBudget || 0) : 0,
         status: "draft",
-        checklist_completed: checklistReady,
-        notes: notes.trim() || null,
-        created_by: user?.id || null,
+        checklist_snapshot: {
+          completed: checklistReady,
+          no_health_claims: checkNoHealthClaims,
+          verified_stock: checkVerifiedStock,
+          no_quiz_targeting: checkNoQuizTargeting,
+          notes: notes.trim() || null,
+        },
+        created_by: user?.id,
       };
       const { error } = await supabase.from("marketing_campaigns" as any).insert(payload);
       if (error) throw error;
@@ -212,7 +219,7 @@ export function MarketingCampaignsTab({
 
   const requestReviewApproval = async (camp: any) => {
     try {
-      const reqType = camp.channel.includes("organic") ? "organic_publish" : "campaign_publish";
+      const reqType = camp.channel.includes("organic") ? "social_publish" : "campaign_publish";
       const { error } = await (supabase.rpc as any)("submit_marketing_approval", {
         p_request_type: reqType,
         p_entity_type: "marketing_campaign",
@@ -283,8 +290,8 @@ export function MarketingCampaignsTab({
                 <SelectContent>
                   <SelectItem value="meta_ads">Meta Paid Ads (FB / IG)</SelectItem>
                   <SelectItem value="google_ads">Google Ads</SelectItem>
-                  <SelectItem value="ig_organic">Instagram Organic Post</SelectItem>
-                  <SelectItem value="fb_organic">Facebook Page Organic Post</SelectItem>
+                  <SelectItem value="instagram_organic">Instagram Organic Post</SelectItem>
+                  <SelectItem value="facebook_organic">Facebook Page Organic Post</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -460,13 +467,13 @@ export function MarketingCampaignsTab({
                     <div>
                       <p className="font-semibold text-sm">{camp.name}</p>
                       <p className="text-xs text-muted-foreground">
-                        {camp.channel} · {camp.goal} · Dest: <code className="font-mono">{camp.destination_url || "/"}</code>
+                        {camp.channel} · {camp.goal} · Dest: <code className="font-mono">{camp.landing_path || "/"}</code>
                         {camp.daily_budget_inr ? ` · ₹${camp.daily_budget_inr}/day` : ""}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
                       <Badge className={`text-[11px] border-0 ${badge.cls}`}>{badge.label}</Badge>
-                      {camp.checklist_completed && (
+                      {camp.checklist_snapshot?.completed && (
                         <Badge variant="outline" className="text-[11px] text-green-700 border-green-300">
                           <CheckCircle2 className="h-3 w-3 mr-1" /> Checklist OK
                         </Badge>
@@ -474,9 +481,9 @@ export function MarketingCampaignsTab({
                     </div>
                   </div>
 
-                  {camp.last_sync_error && (
+                  {camp.platform_error && (
                     <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
-                      {camp.last_sync_error}
+                      {camp.platform_error}
                     </p>
                   )}
 

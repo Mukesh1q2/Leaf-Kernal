@@ -380,7 +380,6 @@ export function MarketingOverviewTab({ canRead }: { canRead: boolean }) {
                       <TableHead className="text-right">Spend</TableHead>
                       <TableHead className="text-right">Impressions</TableHead>
                       <TableHead className="text-right">Clicks</TableHead>
-                      <TableHead className="text-right">Platform Conv.</TableHead>
                       <TableHead>Type</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -392,7 +391,6 @@ export function MarketingOverviewTab({ canRead }: { canRead: boolean }) {
                         <TableCell className="text-right text-xs">₹{Number(r.spend_inr).toFixed(0)}</TableCell>
                         <TableCell className="text-right text-xs">{r.impressions}</TableCell>
                         <TableCell className="text-right text-xs">{r.clicks}</TableCell>
-                        <TableCell className="text-right text-xs">{r.platform_purchases}</TableCell>
                         <TableCell>
                           <Badge variant={r.is_sample ? "outline" : "default"} className="text-[10px]">
                             {r.is_sample ? "Sample" : "Live Sync"}
