@@ -10,6 +10,7 @@ import { CartProvider } from "@/contexts/CartContext";
 import { WishlistProvider } from "@/contexts/WishlistContext";
 import { NotificationsProvider } from "@/contexts/NotificationsContext";
 import ChatWidget from "@/components/ChatWidget";
+import ConsentBanner from "@/components/ConsentBanner";
 import RouteTracker from "@/components/RouteTracker";
 import MobileBottomNav from "@/components/MobileBottomNav";
 import { getFeatureFlags } from "@/lib/featureFlags";
@@ -82,6 +83,7 @@ const AdminFeatureControls = lazy(() => import("./pages/admin/AdminFeatureContro
 const AdminNavigation = lazy(() => import("./pages/admin/AdminNavigation"));
 const AdminNewsletter = lazy(() => import("./pages/admin/AdminNewsletter"));
 const AdminQuiz = lazy(() => import("./pages/admin/AdminQuiz"));
+const AdminMarketing = lazy(() => import("./pages/admin/AdminMarketing"));
 
 const queryClient = new QueryClient();
 
@@ -235,11 +237,13 @@ const StorefrontShell = () => {
             <Route path="inquiries" element={<AdminInquiries />} />
             <Route path="subscriptions" element={<AdminSubscriptions />} />
             <Route path="media" element={<AdminMedia />} />
+            <Route path="marketing" element={<AdminMarketing />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
       <MobileBottomNav />
+      <ConsentBanner />
       <ChatWidget />
     </>
   );

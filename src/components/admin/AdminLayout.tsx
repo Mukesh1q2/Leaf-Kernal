@@ -14,6 +14,11 @@ import {
   hasAnyCmsRole,
   getPrimaryRoleBadge,
 } from "@/lib/cmsRoles";
+import {
+  fetchMyMarketingAccess,
+  hasAnyMarketingCenterAccess,
+  type MyMarketingAccess,
+} from "@/lib/marketingAccess";
 
 export interface CmsAuthContextType {
   roles: string[];
@@ -24,6 +29,8 @@ export interface CmsAuthContextType {
   isCustomerSupport: boolean;
   isModerator: boolean;
   isMaster: boolean;
+  marketingAccess: MyMarketingAccess | null;
+  refreshMarketingAccess: () => Promise<void>;
 }
 
 const CmsAuthContext = createContext<CmsAuthContextType>({
@@ -35,6 +42,8 @@ const CmsAuthContext = createContext<CmsAuthContextType>({
   isCustomerSupport: false,
   isModerator: false,
   isMaster: false,
+  marketingAccess: null,
+  refreshMarketingAccess: async () => {},
 });
 
 export const useCmsAuth = () => useContext(CmsAuthContext);
@@ -43,6 +52,7 @@ const AdminLayout = () => {
   const { user, loading: authLoading } = useAuth();
   const [userRoles, setUserRoles] = useState<string[]>([]);
   const [isMaster, setIsMaster] = useState(false);
+  const [marketingAccess, setMarketingAccess] = useState<MyMarketingAccess | null>(null);
   const [checkingRoles, setCheckingRoles] = useState(true);
   const [roleError, setRoleError] = useState<string | null>(null);
   const verifiedUserIdRef = useRef<string | null>(null);
@@ -104,6 +114,16 @@ const AdminLayout = () => {
       verifiedUserIdRef.current = userId;
       setUserRoles(roleList);
       setIsMaster(hasMasterFlag);
+
+      if (hasAnyCmsRole(roleList)) {
+        const mAccess = await fetchMyMarketingAccess();
+        // Ensure local master flag merges gracefully if RPC migration is pending
+        setMarketingAccess({
+          ...mAccess,
+          is_master: mAccess.is_master || hasMasterFlag,
+          roles: mAccess.roles.length > 0 ? mAccess.roles : roleList,
+        });
+      }
       setCheckingRoles(false);
     } catch {
       setRoleError("Network issue while verifying CMS permissions.");
@@ -135,7 +155,8 @@ const AdminLayout = () => {
     }
 
     // Granular route permission check
-    const allowed = canAccessRoute(userRoles, location.pathname, isMaster);
+    const hasDelegatedMarketing = isMaster || hasAnyMarketingCenterAccess(marketingAccess);
+    const allowed = canAccessRoute(userRoles, location.pathname, isMaster, hasDelegatedMarketing);
     if (!allowed) {
       toast({
         title: "Permission Denied",
@@ -144,7 +165,15 @@ const AdminLayout = () => {
       });
       navigate("/admin", { replace: true });
     }
-  }, [hasAccess, userRoles, isMaster, checkingRoles, authLoading, roleError, location.pathname, navigate, toast]);
+  }, [hasAccess, userRoles, isMaster, marketingAccess, checkingRoles, authLoading, roleError, location.pathname, navigate, toast]);
+
+  const refreshMarketingAccess = useCallback(async () => {
+    const mAccess = await fetchMyMarketingAccess();
+    setMarketingAccess({
+      ...mAccess,
+      is_master: mAccess.is_master || isMaster,
+    });
+  }, [isMaster]);
 
   if (authLoading || checkingRoles) {
     return (
@@ -187,6 +216,8 @@ const AdminLayout = () => {
         isCustomerSupport,
         isModerator,
         isMaster,
+        marketingAccess,
+        refreshMarketingAccess,
       }}
     >
       <SidebarProvider>
@@ -215,6 +246,8 @@ const AdminLayout = () => {
                   isCustomerSupport,
                   isModerator,
                   isMaster,
+                  marketingAccess,
+                  refreshMarketingAccess,
                 }}
               />
             </div>

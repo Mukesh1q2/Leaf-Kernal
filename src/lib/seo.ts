@@ -64,11 +64,11 @@ export const generateProductSchema = (product: any) => {
         "name": "Leaf & Kernel",
       },
     },
-    ...(product.rating ? {
+    ...(Number(product.review_count) > 0 && Number(product.rating) > 0 ? {
       "aggregateRating": {
         "@type": "AggregateRating",
-        "ratingValue": product.rating,
-        "reviewCount": product.review_count || 1,
+        "ratingValue": Number(product.rating),
+        "reviewCount": Number(product.review_count),
       },
     } : {}),
   };

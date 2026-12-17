@@ -589,6 +589,11 @@ const Cart = () => {
         itemCount: items.length + bundleItems.length,
         totalValue: total,
       });
+      emitCommerceEvent({
+        eventName: "add_shipping_info",
+        itemCount: items.length + bundleItems.length,
+        totalValue: total,
+      });
 
       const loaded = await loadRazorpayScript();
       if (!loaded) throw new Error("Failed to load Razorpay payment gateway");
@@ -723,6 +728,12 @@ const Cart = () => {
       ];
 
       // 3. Open Razorpay modal with order_id
+      emitCommerceEvent({
+        eventName: "add_payment_info",
+        orderId,
+        itemCount: items.length + bundleItems.length,
+        totalValue: Number(orderAmount) / 100,
+      });
       const options = {
         key: razorpayKeyId,
         amount: orderAmount,
@@ -826,6 +837,7 @@ const Cart = () => {
 
             emitCommerceEvent({
               eventName: "purchase",
+              eventId: `lk_purchase_${orderId}`,
               orderId,
               totalValue: Number(orderAmount) / 100,
               itemCount: items.length + bundleItems.length,

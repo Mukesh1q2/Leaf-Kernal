@@ -35,6 +35,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { formatKolkataDate } from "@/lib/adminReports";
 import { supabase } from "@/integrations/supabase/client";
+import { Link } from "react-router-dom";
 
 export default function AdminFeatureControls() {
   const { isMaster } = useCmsAuth();
@@ -337,6 +338,63 @@ export default function AdminFeatureControls() {
               ) : (
                 <UnconfiguredIntegrationCard flag={flags.delhivery_tracking} formatIST={formatIST} />
               )}
+            </div>
+          </div>
+
+          {/* Group 5: Marketing Center Features */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold tracking-wide uppercase text-muted-foreground">
+                Marketing Center Modules (Master Admin &amp; Delegated Access)
+              </h3>
+              <Link to="/admin/marketing?tab=access">
+                <Button size="sm" variant="outline" className="h-7 text-xs">
+                  Manage Delegations &amp; Approvals
+                </Button>
+              </Link>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {(
+                [
+                  "marketing_overview",
+                  "marketing_utm_builder",
+                  "marketing_creatives",
+                  "marketing_seo",
+                  "marketing_product_feed",
+                  "marketing_social_organic",
+                  "marketing_meta_ads",
+                  "marketing_google_ads",
+                ] as FeatureKey[]
+              ).map((key) => (
+                <FeatureControlCard
+                  key={key}
+                  flag={flags[key]}
+                  isUpdating={updatingKey === key}
+                  onToggle={(next) => requestToggle(key, next)}
+                  formatIST={formatIST}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Group 6: High-Impact Master Admin Safeguards */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold tracking-wide uppercase text-muted-foreground">
+              Master Admin Data Safeguards
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FeatureControlCard
+                flag={flags.master_product_deletion}
+                isUpdating={updatingKey === "master_product_deletion"}
+                onToggle={(next) => requestToggle("master_product_deletion", next)}
+                formatIST={formatIST}
+              />
+              <FeatureControlCard
+                flag={flags.master_test_order_cleanup}
+                isUpdating={updatingKey === "master_test_order_cleanup"}
+                onToggle={(next) => requestToggle("master_test_order_cleanup", next)}
+                formatIST={formatIST}
+              />
             </div>
           </div>
         </div>

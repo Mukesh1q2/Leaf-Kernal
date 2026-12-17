@@ -21,11 +21,15 @@ import {
   Truck,
   CreditCard,
   Clock,
+  FlaskConical,
 } from "lucide-react";
 import GSTInvoice from "@/components/GSTInvoice";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
 import { useCmsAuth } from "@/components/admin/AdminLayout";
+import { TestOrderCleanupPanel } from "@/components/admin/TestOrderCleanupPanel";
+import { getFeatureFlags, type FeatureFlag, type FeatureKey } from "@/lib/featureFlags";
+import { canPerformMarketingAction } from "@/lib/marketingAccess";
 import {
   ORDER_STATUSES,
   getAllowedNextOrderStatuses,
@@ -38,7 +42,10 @@ const ORDER_LIST_COLUMNS =
   "id, user_id, status, subtotal, discount, loyalty_discount, shipping, total, address_snapshot, stripe_session_id, coupon_code, manual_serviceability_review, created_at, customer_email_status, customer_email_sent_at, customer_email_error, admin_email_status, admin_email_sent_at, admin_email_error";
 
 const AdminOrders = () => {
-  const { isAdmin } = useCmsAuth();
+  const { isAdmin, isMaster, marketingAccess } = useCmsAuth();
+  const [featureFlags, setFeatureFlags] = useState<Record<FeatureKey, FeatureFlag> | null>(null);
+  const [testCleanupOpen, setTestCleanupOpen] = useState(false);
+  const [testTagMap, setTestTagMap] = useState<Record<string, boolean>>({});
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,6 +100,24 @@ const AdminOrders = () => {
   const debounceTimerRef = useRef<number | undefined>();
   const fetchSeqRef = useRef(0);
 
+  useEffect(() => {
+    void getFeatureFlags(true).then(setFeatureFlags);
+  }, []);
+
+  const flagRecord = (featureFlags || {}) as Record<string, { is_enabled?: boolean }>;
+  const canReadTestCleanup = canPerformMarketingAction({
+    access: marketingAccess,
+    capability: "master_test_order_cleanup",
+    action: "read",
+    flags: flagRecord,
+  });
+  const canTagTestOrders = canPerformMarketingAction({
+    access: marketingAccess,
+    capability: "master_test_order_cleanup",
+    action: "edit",
+    flags: flagRecord,
+  });
+
   // Debounce search input cleanly and reset to page 0
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -134,6 +159,17 @@ const AdminOrders = () => {
         }));
         setOrders(mapped);
         setTotalCount(rpcData.length > 0 ? Number(rpcData[0].total_count || rpcData.length) : 0);
+        // Hydrate optional is_test_order flag cleanly without breaking search_admin_orders RPC signature
+        if (mapped.length > 0) {
+          const { data: tagRows } = await (supabase.from("orders") as any)
+            .select("id, is_test_order")
+            .in("id", mapped.map((m: any) => m.id));
+          if (Array.isArray(tagRows)) {
+            const nextMap: Record<string, boolean> = {};
+            tagRows.forEach((t: any) => { nextMap[t.id] = Boolean(t.is_test_order); });
+            setTestTagMap(nextMap);
+          }
+        }
         return;
       }
 
@@ -541,6 +577,11 @@ const AdminOrders = () => {
               ))}
             </SelectContent>
           </Select>
+          {canReadTestCleanup && (
+            <Button variant="outline" size="sm" onClick={() => setTestCleanupOpen(true)} className="shrink-0">
+              <FlaskConical className="h-3.5 w-3.5 mr-1.5" /> Test-Order Cleanup
+            </Button>
+          )}
         </div>
       </div>
 
@@ -621,6 +662,33 @@ const AdminOrders = () => {
                           <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                             Manual PIN Check
                           </div>
+                        )}
+                        {(o.is_test_order || testTagMap[o.id]) && (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">
+                            Test Order
+                          </div>
+                        )}
+                        {canTagTestOrders && o.status === "pending" && !String(o.stripe_session_id || "").startsWith("pay_") && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextTag = !(o.is_test_order || testTagMap[o.id]);
+                              const { error } = await (supabase.rpc as any)("tag_test_order", {
+                                p_order_id: o.id,
+                                p_is_test: nextTag,
+                                p_note: nextTag ? "Tagged from Orders table" : null,
+                              });
+                              if (error) {
+                                toast({ title: "Tag failed", description: error.message, variant: "destructive" });
+                              } else {
+                                setTestTagMap((p) => ({ ...p, [o.id]: nextTag }));
+                                toast({ title: nextTag ? "Marked as Test Order" : "Removed Test Tag" });
+                              }
+                            }}
+                            className="mt-1 block text-[10px] text-primary hover:underline"
+                          >
+                            {o.is_test_order || testTagMap[o.id] ? "Unmark test" : "Mark as test"}
+                          </button>
                         )}
                       </TableCell>
                       <TableCell>
@@ -978,6 +1046,15 @@ const AdminOrders = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      <TestOrderCleanupPanel
+        open={testCleanupOpen}
+        onOpenChange={setTestCleanupOpen}
+        isMaster={isMaster}
+        access={marketingAccess}
+        flags={flagRecord}
+        onCleaned={() => void fetchOrders(true)}
+      />
     </div>
   );
 };

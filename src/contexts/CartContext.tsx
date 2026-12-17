@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, ReactNode, useCallback 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./AuthContext";
 import { toast } from "sonner";
-import { trackEvent } from "@/lib/analytics";
+import { emitCommerceEvent } from "@/lib/commerceEvents";
 import { trackActivity } from "@/lib/activity";
 
 export interface CartItem {
@@ -489,16 +489,28 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       toast.error("Could not add item to cart. Please try again.");
       return;
     }
-    trackEvent("add_to_cart", { currency: "INR", value: (stockCheck.price || 0) * quantity, item_id: productId, quantity });
-    trackActivity("add_to_cart", productId, { quantity });
+    emitCommerceEvent({
+      eventName: "add_to_cart",
+      itemId: productId,
+      price: stockCheck.price || 0,
+      quantity,
+      totalValue: (stockCheck.price || 0) * quantity,
+    });
     toast.success("Added to cart!");
     await fetchCart();
   };
 
   const removeFromCart = async (productId: string) => {
+    const existingItem = items.find((i) => i.product_id === productId);
     if (!user) {
       const local = getGuestCart().filter((i) => i.product_id !== productId);
       saveGuestCart(local);
+      emitCommerceEvent({
+        eventName: "remove_from_cart",
+        itemId: productId,
+        quantity: existingItem?.quantity || 1,
+        price: existingItem?.product.price || 0,
+      });
       await fetchGuestCart();
       return;
     }
@@ -507,6 +519,12 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       toast.error("Could not remove item from cart. Please try again.");
       return;
     }
+    emitCommerceEvent({
+      eventName: "remove_from_cart",
+      itemId: productId,
+      quantity: existingItem?.quantity || 1,
+      price: existingItem?.product.price || 0,
+    });
     await fetchCart();
   };
 

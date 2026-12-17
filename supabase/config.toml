@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.bigship-dispatch]
 verify_jwt = false
+
+[functions.marketing-ops]
+verify_jwt = false

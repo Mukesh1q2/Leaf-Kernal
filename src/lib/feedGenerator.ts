@@ -20,6 +20,8 @@ export interface FeedProductInput {
   image_url?: string | null;
   is_active?: boolean | null;
   badge?: string | null;
+  category_slug?: string | null;
+  category_is_active?: boolean | null;
 }
 
 export interface ValidatedFeedItem {
@@ -33,6 +35,8 @@ export interface ValidatedFeedItem {
   salePrice?: string | null;
   brand: string;
   condition: "new";
+  shippingPrice?: string;
+  returnPolicyLabel?: string;
 }
 
 export interface FeedValidationError {
@@ -52,20 +56,37 @@ export interface FeedGenerationResult {
 export const SITE_URL = "https://leafandkernel.com";
 export const BRAND_NAME = "UVEDIQ";
 
+export interface FeedBuildOptions {
+  freeShippingThresholdInr?: number;
+  standardShippingInr?: number;
+  returnPolicyLabel?: string;
+}
+
 /**
  * Validate and filter active products for Google & Meta shopping catalogs
  */
-export function validateAndBuildFeed(products: FeedProductInput[]): FeedGenerationResult {
+export function validateAndBuildFeed(
+  products: FeedProductInput[],
+  options: FeedBuildOptions = {}
+): FeedGenerationResult {
   const validItems: ValidatedFeedItem[] = [];
   const errors: FeedValidationError[] = [];
+  const freeAbove = options.freeShippingThresholdInr ?? 999;
+  const standardShipping = options.standardShippingInr ?? 79;
+  const returnPolicyLabel = options.returnPolicyLabel || "7-day unopened return policy";
 
   for (const p of products) {
     const issues: string[] = [];
     const name = (p.name || "").trim();
 
-    // 1. Exclude inactive / draft products
+    // 1. Exclude inactive / draft products and legacy bundles category duplicates
     if (!p.is_active) {
       issues.push("Product is inactive or unpublished draft");
+    }
+    if (p.category_slug === "bundles") {
+      issues.push("Legacy 'bundles' category product excluded; manage combos under Admin → Bundles.");
+    } else if (p.category_is_active === false) {
+      issues.push("Assigned category is inactive on storefront.");
     }
 
     // 2. Validate ID and Title
@@ -106,10 +127,11 @@ export function validateAndBuildFeed(products: FeedProductInput[]): FeedGenerati
     }
 
     // Build valid feed item
-    const desc = (p.short_description || p.description || name).trim();
-    const cleanDesc = desc.replace(/<[^>]*>?/gm, "").slice(0, 5000); // Strip HTML
+    const desc = (p.short_description || p.description || "").trim();
+    const cleanDesc = (desc || name).replace(/<[^>]*>?/gm, "").slice(0, 5000); // Strip HTML
     const inStock = (p.stock_quantity ?? 0) > 0;
     const priceFormatted = `${priceNum.toFixed(2)} INR`;
+    const shippingFee = priceNum >= freeAbove ? 0 : standardShipping;
 
     validItems.push({
       id: p.id,
@@ -121,6 +143,8 @@ export function validateAndBuildFeed(products: FeedProductInput[]): FeedGenerati
       price: priceFormatted,
       brand: BRAND_NAME,
       condition: "new",
+      shippingPrice: `${shippingFee.toFixed(2)} INR`,
+      returnPolicyLabel,
     });
   }
 
@@ -160,6 +184,11 @@ export function generateGoogleMerchantXml(feedItems: ValidatedFeedItem[], isEnab
       <g:availability>${item.availability}</g:availability>
       <g:price>${escapeXml(item.price)}</g:price>
       <g:brand>${escapeXml(item.brand)}</g:brand>
+      <g:shipping>
+        <g:country>IN</g:country>
+        <g:price>${escapeXml(item.shippingPrice || "0.00 INR")}</g:price>
+      </g:shipping>
+      <g:return_policy_label>${escapeXml(item.returnPolicyLabel || "standard_return")}</g:return_policy_label>
     </item>`
     )
     .join("\n");

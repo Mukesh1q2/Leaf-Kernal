@@ -6,6 +6,7 @@ import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
 import { filterActiveStorefrontConcerns } from "@/lib/wellnessConcerns";
 import Newsletter from "@/components/Newsletter";
+import { openCookiePreferences } from "@/lib/analytics";
 import {
   DEFAULT_FOOTER_COMPANY_NAV,
   DEFAULT_FOOTER_SUPPORT_NAV,
@@ -224,6 +225,14 @@ const Footer = () => {
             <span>100% Pure &amp; Plant-Based</span>
             <span>•</span>
             <span>Made in India 🇮🇳</span>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={openCookiePreferences}
+              className="underline hover:text-primary-foreground transition-colors"
+            >
+              Privacy &amp; Analytics
+            </button>
           </div>
         </div>
       </div>

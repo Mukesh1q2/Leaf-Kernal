@@ -16,13 +16,23 @@ export type FeatureKey =
   | "botanical_recommendations"
   | "commerce_events"
   | "delhivery_tracking"
-  | "razorpay_refunds";
+  | "razorpay_refunds"
+  | "marketing_overview"
+  | "marketing_utm_builder"
+  | "marketing_creatives"
+  | "marketing_seo"
+  | "marketing_product_feed"
+  | "marketing_social_organic"
+  | "marketing_meta_ads"
+  | "marketing_google_ads"
+  | "master_product_deletion"
+  | "master_test_order_cleanup";
 
 export interface FeatureFlag {
   key: FeatureKey;
   name: string;
   description: string;
-  category: "analytics" | "feeds" | "discovery" | "storefront" | "integrations";
+  category: "analytics" | "feeds" | "discovery" | "storefront" | "integrations" | "marketing";
   is_enabled: boolean;
   is_configured: boolean;
   is_public: boolean;
@@ -147,6 +157,136 @@ export const INITIAL_FEATURE_FLAGS: Record<FeatureKey, FeatureFlag> = {
     name: "Razorpay Refund Webhooks",
     description: "Automated Razorpay Refunds API execution, refund.processed / payment.refunded webhook ingestion with HMAC-SHA256 verification, and refund audit fields on orders.",
     category: "integrations",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_overview: {
+    key: "marketing_overview",
+    name: "Marketing Dashboard & Reports",
+    description: "Consolidated first-party store funnel, paid vs non-paid order separation, attribution, and product performance reports.",
+    category: "marketing",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_utm_builder: {
+    key: "marketing_utm_builder",
+    name: "Campaign & UTM Link Builder",
+    description: "Standardized UTM link builder for Meta, Instagram, Google Ads, creators, email, and WhatsApp.",
+    category: "marketing",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_creatives: {
+    key: "marketing_creatives",
+    name: "Marketing Creative Library",
+    description: "Ad copy, headlines, CTA library, approved media linking, and placement previews (Meta/IG/Shopping).",
+    category: "marketing",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_seo: {
+    key: "marketing_seo",
+    name: "SEO & Structured Metadata Controls",
+    description: "Centralized page/product/blog SEO titles, meta descriptions, OG sharing images, and verified review schema controls.",
+    category: "marketing",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_product_feed: {
+    key: "marketing_product_feed",
+    name: "Product Feed Management (GMC & Meta)",
+    description: "Google Merchant Center XML and Meta Catalog CSV feeds with shipping/return metadata and validation diagnostics.",
+    category: "marketing",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_social_organic: {
+    key: "marketing_social_organic",
+    name: "Organic Social Publishing (IG / FB)",
+    description: "Instagram and Facebook organic post drafting, compliance checklists, and permission-checked publishing queue.",
+    category: "integrations",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: "Requires connected Meta Page/IG Business OAuth token & pages_manage_posts/instagram_content_publish permission to publish live.",
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_meta_ads: {
+    key: "marketing_meta_ads",
+    name: "Meta Paid Ads & Conversions API",
+    description: "Meta Pixel/CAPI deduplication, paid campaign drafts, approval workflow, and Meta Marketing API status sync.",
+    category: "integrations",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: "Requires connected META_PIXEL_ID, META_CAPI_ACCESS_TOKEN, and approved Meta Ad Account API access to submit live ads.",
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  marketing_google_ads: {
+    key: "marketing_google_ads",
+    name: "Google Ads & GA4 Integration",
+    description: "GA4 conversion measurement, Google Ads campaign drafts, and Merchant Center API status sync.",
+    category: "integrations",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: "Requires GOOGLE_ADS_DEVELOPER_TOKEN, OAuth credentials, and Customer ID to submit live Google Ads campaigns.",
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  master_product_deletion: {
+    key: "master_product_deletion",
+    name: "Master Admin Individual Product Deletion",
+    description: "Individual product dependency check, safe deactivation/archival, and named permanent deletion of unreferenced products.",
+    category: "storefront",
+    is_enabled: true,
+    is_configured: true,
+    is_public: false,
+    missing_dependency: null,
+    updated_at: new Date().toISOString(),
+    updated_by: null,
+    updated_by_email: "system",
+  },
+  master_test_order_cleanup: {
+    key: "master_test_order_cleanup",
+    name: "Master Admin Pending Test-Order Cleanup",
+    description: "Explicit test-order tagging and audited removal of unpaid, unshipped pending test orders without notifying customers.",
+    category: "storefront",
     is_enabled: true,
     is_configured: true,
     is_public: false,

@@ -7,6 +7,7 @@ import {
 } from "../_shared/order-notifications.ts";
 import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
 import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
+import { emitServerSideConversion } from "../_shared/marketing-conversions.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") {
@@ -219,6 +220,23 @@ serve(async (req) => {
         }
       } catch (emailErr) {
         console.error("[WEBHOOK] Email dispatch failed:", emailErr);
+      }
+
+      // Privacy-safe server-side conversion dispatch (deduplicated with verify-razorpay-payment)
+      try {
+        await emitServerSideConversion({
+          supabase,
+          payload: {
+            eventName: "Purchase",
+            eventId: `lk_purchase_${existingOrder.id}`,
+            orderId: existingOrder.id,
+            value: Number(existingOrder.total) || 0,
+            currency: "INR",
+            sourceUrl: "https://www.leafandkernel.com/checkout/success",
+          },
+        });
+      } catch (convErr) {
+        console.warn("[WEBHOOK] Server conversion dispatch skipped:", convErr);
       }
 
       // Idempotently auto-push confirmed order to Bigship (skips if already booked)

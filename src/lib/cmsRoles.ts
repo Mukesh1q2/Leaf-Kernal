@@ -74,18 +74,33 @@ export const ROUTE_PERMISSIONS: Record<string, CmsRole[]> = {
   "/admin/pincodes": ["admin", "inventory_manager"],
   "/admin/inquiries": ["admin", "customer_support", "moderator"],
   "/admin/settings": ["admin"],
+  "/admin/marketing": ["admin", "editor", "content_manager"],
 };
 
 /**
  * Check if a set of roles can access a given route path.
  */
-export const canAccessRoute = (roles: string[], pathname: string, isMaster: boolean = false): boolean => {
+export const canAccessRoute = (
+  roles: string[],
+  pathname: string,
+  isMaster: boolean = false,
+  hasDelegatedMarketing: boolean = false
+): boolean => {
   // Feature controls route is strictly reserved for Master Admin only
   if (pathname === "/admin/settings/features" || pathname.startsWith("/admin/settings/features")) {
     return Boolean(isMaster);
   }
 
-  // Master or full admin can access all CMS routes
+  // Marketing Center is strictly reserved for Master Admin OR explicitly delegated Admin/Editor/Content Manager
+  if (pathname === "/admin/marketing" || pathname.startsWith("/admin/marketing/")) {
+    if (isMaster) return true;
+    return (
+      Boolean(hasDelegatedMarketing) &&
+      roles.some((r) => ["admin", "editor", "content_manager"].includes(r))
+    );
+  }
+
+  // Master or full admin can access all remaining CMS routes
   if (roles.includes("admin")) return true;
 
   // Find the most specific route match

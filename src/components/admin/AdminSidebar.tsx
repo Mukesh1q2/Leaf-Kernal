@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Package, ShoppingCart, FileText, HelpCircle,
   ArrowLeft, Star, Gift, Image, Users, Settings, BarChart3, Archive, ClipboardList, Shield,
   PackageOpen, ShoppingBag, Award, UserPlus, FolderTree, Heart, MapPin, MessageSquare, Truck,
-  RefreshCw, SlidersHorizontal, Megaphone, Menu as MenuIcon, Sparkles, Mail
+  RefreshCw, SlidersHorizontal, Megaphone, Menu as MenuIcon, Sparkles, Mail, Target
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link } from "react-router-dom";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useCmsAuth } from "./AdminLayout";
 import { canAccessRoute } from "@/lib/cmsRoles";
+import { hasAnyMarketingCenterAccess } from "@/lib/marketingAccess";
 
 // (sections definitions)
 
@@ -72,8 +73,9 @@ const allSections = [
   },
   {
     label: "Growth",
-    adminOnly: true,
+    adminOnly: false,
     items: [
+      { title: "Marketing Center", url: "/admin/marketing", icon: Target, marketingRoute: true },
       { title: "Loyalty Points", url: "/admin/loyalty", icon: Award },
       { title: "Referrals", url: "/admin/referrals", icon: UserPlus },
     ],
@@ -92,7 +94,8 @@ const allSections = [
 ];
 
 const AdminSidebar = () => {
-  const { roles, isAdmin, isMaster } = useCmsAuth();
+  const { roles, isAdmin, isMaster, marketingAccess } = useCmsAuth();
+  const hasMarketingAccess = isMaster || hasAnyMarketingCenterAccess(marketingAccess);
 
   // Filter sections and items based on role-based access permissions
   const visibleSections = allSections
@@ -100,7 +103,8 @@ const AdminSidebar = () => {
       ...sec,
       items: sec.items.filter((item: any) => {
         if (item.masterOnly) return isMaster;
-        return isAdmin ? true : canAccessRoute(roles, item.url, isMaster);
+        if (item.marketingRoute) return canAccessRoute(roles, item.url, isMaster, hasMarketingAccess);
+        return isAdmin ? true : canAccessRoute(roles, item.url, isMaster, hasMarketingAccess);
       }),
     }))
     .filter((sec) => sec.items.length > 0);

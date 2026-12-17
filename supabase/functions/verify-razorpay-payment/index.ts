@@ -6,6 +6,7 @@ import {
 } from "../_shared/order-notifications.ts";
 import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
 import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
+import { emitServerSideConversion } from "../_shared/marketing-conversions.ts";
 
 const ALLOWED_ORIGINS = [
   "https://leafandkernel.com",
@@ -276,6 +277,23 @@ serve(async (req) => {
     }
 
     const customerEmailSent = emailResults?.customer?.status === "sent";
+
+    // Privacy-safe server-side conversion dispatch (deduplicated by order_id)
+    try {
+      await emitServerSideConversion({
+        supabase,
+        payload: {
+          eventName: "Purchase",
+          eventId: `lk_purchase_${order_id}`,
+          orderId: order_id,
+          value: Number(existingOrder.total) || 0,
+          currency: "INR",
+          sourceUrl: "https://www.leafandkernel.com/checkout/success",
+        },
+      });
+    } catch (convErr) {
+      console.warn("[VERIFY] Server conversion dispatch skipped:", convErr);
+    }
 
     // Auto-push confirmed order to Bigship & book cheapest Ekart courier (best-effort; never fail paid order)
     let bigshipBooking = null;

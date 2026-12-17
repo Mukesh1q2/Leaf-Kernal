@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,15 +13,18 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, ImagePlus, Search, Download, History, Loader2, ExternalLink } from "lucide-react";
+import { Plus, Pencil, Trash2, ImagePlus, Search, Download, History, Loader2, ExternalLink, AlertTriangle, Archive, ShieldAlert } from "lucide-react";
 import { saveRevision } from "@/lib/revisions";
 import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog";
-import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import { validateProductPricing, parseProductStockQuantity, validateSlug, generateSlug, resolveProductDeleteMode } from "@/lib/cmsValidation";
+import { validateProductPricing, parseProductStockQuantity, validateSlug, generateSlug } from "@/lib/cmsValidation";
 import { generateSafeCsv } from "@/lib/adminReports";
 import { logAdminActivity } from "@/lib/adminActivityLog";
 import { AdminErrorBanner, AdminTableLoadingRows, AdminPaginationBar } from "@/components/admin/AdminListStatus";
 import ProductImage from "@/components/ProductImage";
+import { useCmsAuth } from "@/components/admin/AdminLayout";
+import { getFeatureFlags, type FeatureFlag, type FeatureKey } from "@/lib/featureFlags";
+import { canPerformMarketingAction, type ProductReferenceReport } from "@/lib/marketingAccess";
+import { useAuth } from "@/contexts/AuthContext";
 
 const RichTextEditor = lazy(() => import("@/components/RichTextEditor"));
 const PRODUCTS_PAGE_SIZE = 25;
@@ -61,6 +64,9 @@ const emptyForm = {
 };
 
 const AdminProducts = () => {
+  const { user } = useAuth();
+  const { isMaster, marketingAccess } = useCmsAuth();
+  const [featureFlags, setFeatureFlags] = useState<Record<FeatureKey, FeatureFlag> | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [healthConcerns, setHealthConcerns] = useState<any[]>([]);
@@ -78,25 +84,44 @@ const AdminProducts = () => {
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<{
     open: boolean;
-    productId: string | null;
-    productName: string;
-    isActive: boolean;
-    hasReferences: boolean;
-    orderCount: number;
-    bundleCount: number;
+    loadingRefs: boolean;
+    product: Product | null;
+    report: ProductReferenceReport | null;
+    confirmName: string;
+    reason: string;
+    approvedRequestId: string | null;
+    pendingApproval: boolean;
   }>({
     open: false,
-    productId: null,
-    productName: "",
-    isActive: true,
-    hasReferences: false,
-    orderCount: 0,
-    bundleCount: 0,
+    loadingRefs: false,
+    product: null,
+    report: null,
+    confirmName: "",
+    reason: "",
+    approvedRequestId: null,
+    pendingApproval: false,
   });
   const { toast } = useToast();
+
+  useEffect(() => {
+    void getFeatureFlags(true).then(setFeatureFlags);
+  }, []);
+
+  const flagRecord = (featureFlags || {}) as Record<string, { is_enabled?: boolean }>;
+  const canDeleteProductFeature = canPerformMarketingAction({
+    access: marketingAccess,
+    capability: "master_product_deletion",
+    action: "delete",
+    flags: flagRecord,
+  });
+  const canRequestDeleteApproval = canPerformMarketingAction({
+    access: marketingAccess,
+    capability: "master_product_deletion",
+    action: "submit_for_review",
+    flags: flagRecord,
+  });
 
   const toggleSelectAll = (filteredProds: Product[]) => {
     if (selectedIds.size === filteredProds.length) {
@@ -129,71 +154,6 @@ const AdminProducts = () => {
       details: { count: ids.length, is_active: isActive },
     });
     setSelectedIds(new Set());
-    fetchProducts();
-  };
-
-  const executeBulkDelete = async () => {
-    if (selectedIds.size === 0) return;
-    setIsDeleting(true);
-    const ids = Array.from(selectedIds);
-
-    // Check which products have orders or bundles to avoid silently breaking active listings
-    const [{ data: orderedItems }, { data: bundledItems }] = await Promise.all([
-      supabase.from("order_items").select("product_id").in("product_id", ids),
-      supabase.from("bundle_items").select("product_id").in("product_id", ids),
-    ]);
-
-    const orderIdSet = new Set((orderedItems || []).map((oi: any) => oi.product_id));
-    const bundleIdSet = new Set((bundledItems || []).map((bi: any) => bi.product_id));
-
-    const productById = new Map(products.map((p) => [p.id, p]));
-    const mustDeactivate = ids.filter(
-      (id) =>
-        resolveProductDeleteMode({
-          isActive: Boolean(productById.get(id)?.is_active),
-          orderCount: orderIdSet.has(id) ? 1 : 0,
-          bundleCount: bundleIdSet.has(id) ? 1 : 0,
-        }) === "move_to_draft"
-    );
-    const toDelete = ids.filter((id) => !mustDeactivate.includes(id));
-
-    let deleteError: string | null = null;
-    let deletedCount = 0;
-    if (toDelete.length > 0) {
-      const { data: deletedRows, error } = await supabase
-        .from("products")
-        .delete()
-        .in("id", toDelete)
-        .select("id");
-      if (error) {
-        deleteError = error.message;
-      } else {
-        deletedCount = (deletedRows || []).length;
-        if (deletedCount === 0) {
-          deleteError = "No products were deleted. Verify your account has the Admin role (not Editor/Content Manager).";
-        }
-      }
-    }
-
-    if (mustDeactivate.length > 0) {
-      const { error: deactErr } = await supabase.from("products").update({ is_active: false }).in("id", mustDeactivate);
-      if (deactErr && !deleteError) deleteError = deactErr.message;
-    }
-
-    setIsDeleting(false);
-    setBulkDeleteOpen(false);
-    setSelectedIds(new Set());
-
-    if (deleteError) {
-      toast({ title: "Bulk delete failed", description: deleteError, variant: "destructive" });
-    } else {
-      toast({
-        title: "Bulk operation complete",
-        description: `Deleted ${deletedCount} product(s)${
-          mustDeactivate.length > 0 ? ` and moved ${mustDeactivate.length} active referenced product(s) to Draft` : ""
-        }.`,
-      });
-    }
     fetchProducts();
   };
 
@@ -389,88 +349,161 @@ const AdminProducts = () => {
   };
 
   const promptDeleteProduct = async (product: Product) => {
-    // Check order items and bundle references
-    const [{ count: orderCount }, { count: bundleCount }] = await Promise.all([
-      supabase.from("order_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
-      supabase.from("bundle_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
-    ]);
-
-    const orders = orderCount || 0;
-    const bundles = bundleCount || 0;
-    const hasReferences = orders > 0 || bundles > 0;
-
-    setDeleteDialog({
-      open: true,
-      productId: product.id,
-      productName: product.name,
-      isActive: Boolean(product.is_active),
-      hasReferences,
-      orderCount: orders,
-      bundleCount: bundles,
-    });
-  };
-
-  const confirmDeleteProduct = async () => {
-    if (!deleteDialog.productId) return;
-    setIsDeleting(true);
-
-    const mode = resolveProductDeleteMode({
-      isActive: deleteDialog.isActive,
-      orderCount: deleteDialog.orderCount,
-      bundleCount: deleteDialog.bundleCount,
-    });
-
-    // Only move active referenced products to Draft; Draft (inactive) products proceed to DELETE.
-    if (mode === "move_to_draft") {
-      const { error } = await supabase
-        .from("products")
-        .update({ is_active: false })
-        .eq("id", deleteDialog.productId);
-      setIsDeleting(false);
-      setDeleteDialog((prev) => ({ ...prev, open: false }));
-      if (error) {
-        toast({ title: "Failed to deactivate", description: error.message, variant: "destructive" });
-      } else {
-        toast({
-          title: "Product moved to Draft",
-          description: "Hidden from the storefront while preserving active links. Click trash on the Draft row to permanently delete it.",
-        });
-        await logAdminActivity({
-          action: "status_change",
-          entityType: "product",
-          entityId: deleteDialog.productId,
-          summary: `Deactivated referenced product "${deleteDialog.productName}" to Draft`,
-        });
-        fetchProducts();
-      }
+    if (!isMaster && !canDeleteProductFeature && !canRequestDeleteApproval) {
+      toast({
+        title: "Master Admin Only",
+        description: "Individual product deletion is disabled in Feature Controls or restricted to Master Admin.",
+        variant: "destructive",
+      });
       return;
     }
 
-    const { data: deletedRows, error } = await supabase
-      .from("products")
-      .delete()
-      .eq("id", deleteDialog.productId)
-      .select("id");
-    setIsDeleting(false);
-    setDeleteDialog((prev) => ({ ...prev, open: false }));
+    setDeleteDialog({
+      open: true,
+      loadingRefs: true,
+      product,
+      report: null,
+      confirmName: "",
+      reason: "",
+      approvedRequestId: null,
+      pendingApproval: false,
+    });
 
-    if (error) {
-      toast({ title: "Failed to delete product", description: error.message, variant: "destructive" });
-    } else if (!deletedRows || deletedRows.length === 0) {
+    try {
+      const [{ data: rpcReport, error: rpcErr }, { data: reqRows }] = await Promise.all([
+        (supabase.rpc as any)("check_product_references", { p_product_id: product.id }),
+        !isMaster && user?.id
+          ? supabase
+              .from("marketing_approval_requests" as any)
+              .select("id, status, reviewed_by, requested_by")
+              .eq("request_type", "product_delete")
+              .eq("entity_id", product.id)
+              .eq("requested_by", user.id)
+              .order("created_at", { ascending: false })
+              .limit(5)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      let report: ProductReferenceReport;
+      if (!rpcErr && rpcReport) {
+        report = rpcReport as ProductReferenceReport;
+      } else {
+        // Fallback count when migration hasn't been applied yet
+        const [{ count: oi }, { count: bi }, { count: pr }] = await Promise.all([
+          supabase.from("order_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+          supabase.from("bundle_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+          supabase.from("product_reviews").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+        ]);
+        const hasRefs = (oi || 0) > 0 || (bi || 0) > 0 || (pr || 0) > 0;
+        report = {
+          product_id: product.id,
+          name: product.name,
+          slug: product.slug,
+          is_active: Boolean(product.is_active),
+          stock_quantity: Number(product.stock_quantity ?? 0),
+          references: {
+            order_items: oi || 0,
+            bundle_items: bi || 0,
+            product_reviews: pr || 0,
+            subscriptions: 0,
+            marketing_campaigns: 0,
+            inventory_movements: 0,
+          },
+          can_permanent_delete: !hasRefs,
+          blocking_reason: hasRefs
+            ? "Referenced by existing orders, bundles, or reviews. Permanent delete is blocked; use Safe Deactivate / Archive."
+            : null,
+        };
+      }
+
+      const appList = (reqRows as any[]) || [];
+      const approved = appList.find(
+        (r) => r.status === "approved" && r.reviewed_by && r.reviewed_by !== r.requested_by
+      );
+      const pending = appList.some((r) => r.status === "pending");
+
+      setDeleteDialog((prev) => ({
+        ...prev,
+        loadingRefs: false,
+        report,
+        approvedRequestId: approved?.id || null,
+        pendingApproval: pending,
+      }));
+    } catch (err: any) {
+      setDeleteDialog((prev) => ({ ...prev, loadingRefs: false }));
+      toast({ title: "Dependency Check Failed", description: err?.message, variant: "destructive" });
+    }
+  };
+
+  const requestProductDeleteApproval = async () => {
+    if (!deleteDialog.product) return;
+    setIsDeleting(true);
+    try {
+      const mode = deleteDialog.report?.can_permanent_delete ? "delete" : "archive";
+      const { error } = await (supabase.rpc as any)("submit_marketing_approval", {
+        p_request_type: "product_delete",
+        p_entity_type: "product",
+        p_entity_id: deleteDialog.product.id,
+        p_entity_label: deleteDialog.product.name,
+        p_payload: {
+          mode,
+          references: deleteDialog.report?.references || {},
+        },
+        p_reason: deleteDialog.reason.trim() || `Requested safe ${mode} of "${deleteDialog.product.name}"`,
+      });
+      if (error) throw error;
+      toast({ title: "Submitted for Master Admin Review" });
+      setDeleteDialog((prev) => ({ ...prev, pendingApproval: true }));
+    } catch (err: any) {
+      toast({ title: "Approval Request Failed", description: err?.message, variant: "destructive" });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const executeProductAction = async (mode: "archive" | "delete") => {
+    const product = deleteDialog.product;
+    if (!product) return;
+    if (deleteDialog.confirmName.trim() !== product.name.trim()) {
       toast({
-        title: "Product could not be deleted",
-        description: "0 rows deleted. Ensure your account has the Admin role or check database permissions.",
+        title: "Name Confirmation Required",
+        description: `Type the exact product name "${product.name}" before proceeding.`,
         variant: "destructive",
       });
-    } else {
-      await logAdminActivity({
-        action: "delete",
-        entityType: "product",
-        entityId: deleteDialog.productId,
-        summary: `Deleted product "${deleteDialog.productName}"`,
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      const { data, error } = await (supabase.rpc as any)("delete_or_archive_product_atomic", {
+        p_product_id: product.id,
+        p_mode: mode,
+        p_confirm_name: deleteDialog.confirmName.trim(),
+        p_reason: deleteDialog.reason.trim() || null,
+        p_approval_request_id: isMaster ? null : deleteDialog.approvedRequestId,
       });
-      toast({ title: "Product deleted permanently" });
+
+      if (error) {
+        throw error;
+      }
+
+      toast({
+        title: data?.mode === "delete" ? "Product Permanently Deleted" : "Product Archived (Moved to Draft)",
+        description:
+          data?.mode === "delete"
+            ? `"${product.name}" was permanently removed and recorded in the Activity Log.`
+            : `"${product.name}" has been deactivated so order & bundle history remains intact.`,
+      });
+      setDeleteDialog((prev) => ({ ...prev, open: false }));
       fetchProducts();
+    } catch (err: any) {
+      toast({
+        title: mode === "delete" ? "Permanent Delete Blocked" : "Archive Failed",
+        description: err?.message || "Could not complete action.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -571,7 +604,6 @@ const AdminProducts = () => {
           <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" onClick={() => handleBulkStatus(true)}>Bulk Publish</Button>
             <Button size="sm" variant="outline" onClick={() => handleBulkStatus(false)}>Bulk Draft</Button>
-            <Button size="sm" variant="destructive" onClick={() => setBulkDeleteOpen(true)}>Bulk Delete</Button>
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button>
           </div>
         </div>
@@ -660,7 +692,16 @@ const AdminProducts = () => {
                           <ImagePlus className={`h-4 w-4 ${genLoading === p.id ? "animate-pulse" : ""}`} />
                         </Button>
                         <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="h-4 w-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => promptDeleteProduct(p)} title="Delete or Deactivate"><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                        {(isMaster || canDeleteProductFeature || canRequestDeleteApproval) && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => promptDeleteProduct(p)}
+                            title="Safe Archive or Master Admin Delete"
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -896,42 +937,127 @@ const AdminProducts = () => {
         }}
       />
 
-      {/* Delete / Deactivate Product Confirmation */}
-      <ConfirmDialog
+      {/* Safe Individual Product Delete / Archive Dialog */}
+      <Dialog
         open={deleteDialog.open}
         onOpenChange={(open) => setDeleteDialog((prev) => ({ ...prev, open }))}
-        title={
-          deleteDialog.hasReferences && deleteDialog.isActive
-            ? "Move Referenced Product to Draft"
-            : deleteDialog.hasReferences
-            ? "Permanently Delete Referenced Draft"
-            : "Delete Product"
-        }
-        description={
-          deleteDialog.hasReferences && deleteDialog.isActive
-            ? `"${deleteDialog.productName}" is referenced in ${deleteDialog.orderCount} customer order(s)${
-                deleteDialog.bundleCount > 0 ? ` and ${deleteDialog.bundleCount} bundle(s)` : ""
-              }.\n\nMove it to Draft to hide it from the storefront first. You can permanently delete the Draft afterwards if needed.`
-            : deleteDialog.hasReferences
-            ? `Permanently delete draft product "${deleteDialog.productName}"?\n\nPast order receipts keep their saved product snapshot (${deleteDialog.orderCount} order item(s)), while ${deleteDialog.bundleCount} bundle item link(s) will be removed. This cannot be undone.`
-            : `Are you sure you want to permanently delete "${deleteDialog.productName}"? This action cannot be undone.`
-        }
-        confirmText={deleteDialog.hasReferences && deleteDialog.isActive ? "Move to Draft" : "Delete Permanently"}
-        variant={deleteDialog.hasReferences && deleteDialog.isActive ? "default" : "destructive"}
-        loading={isDeleting}
-        onConfirm={confirmDeleteProduct}
-      />
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-heading flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-destructive" />
+              Manage Product Removal: {deleteDialog.product?.name}
+            </DialogTitle>
+            <DialogDescription>
+              Dependency verification protects historical customer orders, bundle contents, reviews, and subscriptions. Bulk product deletion is disabled by policy.
+            </DialogDescription>
+          </DialogHeader>
 
-      {/* Bulk Delete Confirmation */}
-      <ConfirmDialog
-        open={bulkDeleteOpen}
-        onOpenChange={setBulkDeleteOpen}
-        title={`Delete ${selectedIds.size} Selected Products`}
-        description={`Are you sure you want to process ${selectedIds.size} selected products?\n\nUnreferenced items and Draft products will be permanently deleted (past order snapshots remain intact). Active products with order/bundle history will be moved to Draft first.`}
-        confirmText="Proceed"
-        loading={isDeleting}
-        onConfirm={executeBulkDelete}
-      />
+          {deleteDialog.loadingRefs ? (
+            <div className="py-8 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" /> Checking database references...
+            </div>
+          ) : deleteDialog.product && deleteDialog.report ? (
+            <div className="space-y-4 text-xs">
+              <div className="p-3 rounded-lg border bg-muted/40 flex items-center justify-between">
+                <div>
+                  <span className="font-semibold text-sm text-foreground">{deleteDialog.product.name}</span>
+                  <span className="block text-muted-foreground">Status: {deleteDialog.product.is_active ? "Active on storefront" : "Draft / Inactive"}</span>
+                </div>
+                <span className="font-mono text-muted-foreground">Stock: {deleteDialog.product.stock_quantity ?? 0}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="p-2 rounded border text-center">
+                  <span className="block text-muted-foreground">Orders</span>
+                  <span className="text-sm font-bold">{deleteDialog.report.references.order_items}</span>
+                </div>
+                <div className="p-2 rounded border text-center">
+                  <span className="block text-muted-foreground">Bundles</span>
+                  <span className="text-sm font-bold">{deleteDialog.report.references.bundle_items}</span>
+                </div>
+                <div className="p-2 rounded border text-center">
+                  <span className="block text-muted-foreground">Reviews / Other</span>
+                  <span className="text-sm font-bold">
+                    {deleteDialog.report.references.product_reviews +
+                      deleteDialog.report.references.subscriptions +
+                      deleteDialog.report.references.marketing_campaigns}
+                  </span>
+                </div>
+              </div>
+
+              {!deleteDialog.report.can_permanent_delete && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    {deleteDialog.report.blocking_reason ||
+                      "Permanent deletion is blocked because historical orders, bundles, or reviews reference this product. Deactivate / Archive to Draft instead."}
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <Label>Reason (Recorded in Activity Log)</Label>
+                <Input
+                  value={deleteDialog.reason}
+                  onChange={(e) => setDeleteDialog((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="e.g. Discontinued SKU or duplicate draft cleanup"
+                />
+              </div>
+
+              <div>
+                <Label>
+                  Type exact product name <strong className="text-foreground">{deleteDialog.product.name}</strong> to confirm *
+                </Label>
+                <Input
+                  value={deleteDialog.confirmName}
+                  onChange={(e) => setDeleteDialog((prev) => ({ ...prev, confirmName: e.target.value }))}
+                  placeholder={deleteDialog.product.name}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              disabled={isDeleting}
+              onClick={() => setDeleteDialog((prev) => ({ ...prev, open: false }))}
+            >
+              Cancel
+            </Button>
+
+            {!isMaster && !deleteDialog.approvedRequestId ? (
+              deleteDialog.pendingApproval ? (
+                <Button disabled variant="secondary">Awaiting Master Admin Approval</Button>
+              ) : (
+                <Button onClick={requestProductDeleteApproval} disabled={isDeleting || deleteDialog.loadingRefs}>
+                  Request Master Admin Approval
+                </Button>
+              )
+            ) : (
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={isDeleting || deleteDialog.loadingRefs || !deleteDialog.product}
+                  onClick={() => executeProductAction("archive")}
+                >
+                  <Archive className="h-3.5 w-3.5 mr-1.5" /> Safe Deactivate / Archive
+                </Button>
+                {deleteDialog.report?.can_permanent_delete && (
+                  <Button
+                    variant="destructive"
+                    disabled={isDeleting || deleteDialog.loadingRefs}
+                    onClick={() => executeProductAction("delete")}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Permanently
+                  </Button>
+                )}
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
