@@ -14,3 +14,6 @@ verify_jwt = false
 
 [functions.marketing-ops]
 verify_jwt = false
+
+[functions.whatsapp-webhook]
+verify_jwt = false
