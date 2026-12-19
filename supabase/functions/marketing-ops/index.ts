@@ -181,41 +181,84 @@ serve(async (req) => {
         return json({ success: ok, provider, connection_status: status, message: errMsg || `GA4 validated (${ga4Id})` });
       }
 
-      if (provider === "meta_capi" || provider === "meta_pixel") {
+      if (provider === "meta_pixel") {
+        const pixelId = (Deno.env.get("META_PIXEL_ID") || "").trim();
+        const validNumeric = /^\d{8,24}$/.test(pixelId);
+        const status = validNumeric ? "connected" : "error";
+        const errMsg = validNumeric ? null : "META_PIXEL_ID must be a numeric Meta Dataset/Pixel ID.";
+        await supabase
+          .from("marketing_integrations")
+          .update({
+            connection_status: status,
+            account_identity: validNumeric ? `Pixel ${pixelId}` : pixelId || null,
+            last_sync_at: new Date().toISOString(),
+            last_sync_error: errMsg,
+          })
+          .eq("provider", "meta_pixel");
+        return json({
+          success: validNumeric,
+          provider,
+          connection_status: status,
+          message: errMsg || `Meta Pixel ID ${pixelId} verified`,
+        });
+      }
+
+      if (provider === "meta_capi") {
         const pixelId = (Deno.env.get("META_PIXEL_ID") || "").trim();
         const metaToken = (Deno.env.get("META_CAPI_ACCESS_TOKEN") || "").trim();
-        if (provider === "meta_pixel" && !metaToken) {
-          await supabase
-            .from("marketing_integrations")
-            .update({
-              connection_status: "connected",
-              account_identity: `Pixel ${pixelId}`,
-              last_sync_at: new Date().toISOString(),
-              last_sync_error: null,
-            })
-            .eq("provider", "meta_pixel");
-          return json({ success: true, provider, connection_status: "connected", message: `Pixel ID ${pixelId} configured` });
-        }
+        const metaTestCode = (Deno.env.get("META_TEST_EVENT_CODE") || "").trim();
+
+        // Direct Events Manager CAPI tokens are scoped to POST /{dataset_id}/events,
+        // NOT GET /{dataset_id} metadata reads. Send a zero-PII diagnostic test event instead.
+        const diagBody: Record<string, unknown> = {
+          data: [
+            {
+              event_name: "ViewContent",
+              event_time: Math.floor(Date.now() / 1000),
+              event_id: `lk_diag_${Date.now()}`,
+              action_source: "website",
+              event_source_url: "https://www.leafandkernel.com/",
+              user_data: {},
+              custom_data: { currency: "INR", value: 0 },
+            },
+          ],
+          test_event_code: metaTestCode || "TEST_DIAGNOSTIC",
+        };
+
         const resp = await fetch(
-          `https://graph.facebook.com/v21.0/${encodeURIComponent(pixelId)}?fields=id,name`,
-          { headers: { Authorization: `Bearer ${metaToken}` } }
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(pixelId)}/events`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${metaToken}`,
+            },
+            body: JSON.stringify(diagBody),
+          }
         );
         const metaData = await resp.json().catch(() => ({}));
-        const ok = resp.ok && Boolean(metaData?.id);
+        const ok = resp.ok && Number(metaData?.events_received || 0) >= 1;
         const status = ok ? "connected" : "error";
-        const errMsg = ok ? null : metaData?.error?.message || `Meta Graph API returned HTTP ${resp.status}`;
+        const errMsg = ok
+          ? null
+          : metaData?.error?.message || `Meta CAPI returned HTTP ${resp.status}`;
 
         await supabase
           .from("marketing_integrations")
           .update({
             connection_status: status,
-            account_identity: ok ? `${metaData.name || "Pixel"} (${pixelId})` : pixelId,
+            account_identity: `Dataset ${pixelId}`,
             last_sync_at: new Date().toISOString(),
             last_sync_error: errMsg,
           })
-          .eq("provider", provider);
+          .eq("provider", "meta_capi");
 
-        return json({ success: ok, provider, connection_status: status, message: errMsg || `Connected Pixel ${pixelId}` });
+        return json({
+          success: ok,
+          provider,
+          connection_status: status,
+          message: errMsg || `Meta CAPI verified (accepted test event on Dataset ${pixelId})`,
+        });
       }
 
       // For Google Ads, GMC, Meta Ads, Meta Organic: report truthful OAuth / API access check
