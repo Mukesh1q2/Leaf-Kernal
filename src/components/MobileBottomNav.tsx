@@ -23,6 +23,7 @@ import { hasAnyCmsRole } from "@/lib/cmsRoles";
 import {
   DEFAULT_MOBILE_DRAWER_NAV,
   fetchStorefrontNavigation,
+  filterQuizNavItems,
   isValidNavigationUrl,
   type NavigationItemRecord,
 } from "@/lib/navigation";
@@ -104,7 +105,10 @@ const MobileBottomNav = () => {
   const cmsStaff = hasAnyCmsRole(userRoles);
   const categoryLinks = categories.filter((category) => category.slug !== "bundles");
 
-  const activeDrawer = cmsDrawerLinks.length > 0 ? cmsDrawerLinks : DEFAULT_MOBILE_DRAWER_NAV;
+  const activeDrawer = filterQuizNavItems(
+    cmsDrawerLinks.length > 0 ? cmsDrawerLinks : DEFAULT_MOBILE_DRAWER_NAV,
+    settings.quiz_enabled
+  );
   const whatsappUrl = `https://wa.me/${(settings.whatsapp_number || "918796745590").replace(/\D/g, "")}`;
   const hasWhatsAppCareItem = activeDrawer.some((i) => /customer care|whatsapp/i.test(i.label) || /wa\.me/i.test(i.url));
   const normalizedDrawer = hasWhatsAppCareItem

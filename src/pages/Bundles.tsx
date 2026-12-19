@@ -275,12 +275,16 @@ const Bundles = () => {
                     className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
                   >
                     <div>
-                      <div className="relative aspect-video bg-cream-dark overflow-hidden">
+                      <Link
+                        to={`/bundles/${bundle.slug}`}
+                        className="block relative aspect-video bg-cream-dark overflow-hidden"
+                        aria-label={`View details for ${bundle.name}`}
+                      >
                         <ProductImage
                           src={heroImg}
                           slug={heroSlug}
                           name={bundle.name}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover hover:scale-105 transition-transform duration-500"
                         />
                         {discountPct > 0 && (
                           <span className="absolute top-3 left-3 bg-secondary text-secondary-foreground text-xs font-bold px-3 py-1 rounded-full shadow-md">
@@ -292,11 +296,16 @@ const Bundles = () => {
                             Value Pack
                           </span>
                         )}
-                      </div>
+                      </Link>
 
                       <div className="p-6">
                         <h2 className="text-xl font-heading font-bold text-foreground mb-2">
-                          {bundle.name}
+                          <Link
+                            to={`/bundles/${bundle.slug}`}
+                            className="hover:text-secondary transition-colors"
+                          >
+                            {bundle.name}
+                          </Link>
                         </h2>
                         {bundle.description && (
                           <p className="text-muted-foreground text-xs md:text-sm line-clamp-2 mb-4">
@@ -348,28 +357,36 @@ const Bundles = () => {
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleAddBundleToCart(bundle)}
-                        disabled={isAdding || unpurchasable}
-                        className="w-full py-3 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 text-sm"
-                      >
-                        {isAdding ? (
-                          <>
-                            <Loader2 size={16} className="animate-spin" />
-                            Adding to Cart...
-                          </>
-                        ) : bundle.outOfStock ? (
-                          "Currently Out of Stock"
-                        ) : bundle.hasUnavailableItem ? (
-                          "Currently Unavailable"
-                        ) : (
-                          <>
-                            <ShoppingBag size={16} />
-                            Add Combo to Cart
-                          </>
-                        )}
-                      </button>
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAddBundleToCart(bundle)}
+                          disabled={isAdding || unpurchasable}
+                          className="w-full py-3 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 text-sm"
+                        >
+                          {isAdding ? (
+                            <>
+                              <Loader2 size={16} className="animate-spin" />
+                              Adding to Cart...
+                            </>
+                          ) : bundle.outOfStock ? (
+                            "Currently Out of Stock"
+                          ) : bundle.hasUnavailableItem ? (
+                            "Currently Unavailable"
+                          ) : (
+                            <>
+                              <ShoppingBag size={16} />
+                              Add Combo to Cart
+                            </>
+                          )}
+                        </button>
+                        <Link
+                          to={`/bundles/${bundle.slug}`}
+                          className="w-full py-2 text-center text-xs font-semibold text-primary border border-border rounded-lg hover:bg-muted transition-colors"
+                        >
+                          View Combo Details
+                        </Link>
+                      </div>
                     </div>
                   </motion.div>
                 );

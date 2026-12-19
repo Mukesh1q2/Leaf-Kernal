@@ -82,20 +82,37 @@ export function isValidNavigationUrl(url: string): boolean {
   return /^https?:\/\/[^/\s]+/i.test(trimmed);
 }
 
+export function isQuizNavUrl(url?: string | null): boolean {
+  const path = (url || "").trim().split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+  return path === "/quiz";
+}
+
+export function filterQuizNavItems<T extends { url?: string | null; href?: string | null }>(
+  items: T[],
+  quizEnabled: boolean
+): T[] {
+  if (quizEnabled) return items || [];
+  return (items || []).filter((item) => !isQuizNavUrl(item.url ?? item.href));
+}
+
 /**
  * Builds nested header navigation tree from CMS items while keeping active category
  * dropdown injection on `/shop`.
  */
 export function buildHeaderNavigation(
   cmsItems: NavigationItemRecord[],
-  activeCategories: { slug: string; name: string }[]
+  activeCategories: { slug: string; name: string }[],
+  quizEnabled: boolean = true
 ): HeaderNavNode[] {
-  const activeHeader = (cmsItems || [])
-    .filter((i) => i.location === "header" && i.is_active && isValidNavigationUrl(i.url))
-    .sort((a, b) => a.sort_order - b.sort_order);
+  const activeHeader = filterQuizNavItems(
+    (cmsItems || [])
+      .filter((i) => i.location === "header" && i.is_active && isValidNavigationUrl(i.url))
+      .sort((a, b) => a.sort_order - b.sort_order),
+    quizEnabled
+  );
 
   if (activeHeader.length === 0) {
-    return DEFAULT_HEADER_NAV.map((node) => {
+    return filterQuizNavItems(DEFAULT_HEADER_NAV, quizEnabled).map((node) => {
       if (node.href === "/shop") {
         return {
           ...node,

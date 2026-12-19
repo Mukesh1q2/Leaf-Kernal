@@ -48,12 +48,15 @@ export interface ActiveStorefrontAnnouncement {
   } | null;
 }
 
-export type AnnouncementDisplayMode = "rotate" | "single";
+export type AnnouncementDisplayMode = "rotate" | "single" | "marquee";
+export type AnnouncementMarqueeDirection = "left" | "right";
 
 export interface AnnouncementStripPayload {
   announcements: ActiveStorefrontAnnouncement[];
   displayMode: AnnouncementDisplayMode;
   rotationSeconds: number;
+  marqueeSpeedSeconds: number;
+  marqueeDirection: AnnouncementMarqueeDirection;
 }
 
 export interface CouponOption {
@@ -394,6 +397,8 @@ const SITE_SETTINGS_KEY = "announcement_bars";
 const SHIPPING_KEY = "free_shipping_threshold";
 const DISPLAY_MODE_KEY = "announcement_display_mode";
 const ROTATION_SECONDS_KEY = "announcement_rotation_seconds";
+const MARQUEE_SPEED_KEY = "announcement_marquee_speed_seconds";
+const MARQUEE_DIRECTION_KEY = "announcement_marquee_direction";
 
 /**
  * Fetch free shipping threshold from site_settings or fallback to 999
@@ -419,30 +424,47 @@ export async function fetchFreeShippingThreshold(): Promise<number> {
 export async function fetchAnnouncementDisplaySettings(): Promise<{
   displayMode: AnnouncementDisplayMode;
   rotationSeconds: number;
+  marqueeSpeedSeconds: number;
+  marqueeDirection: AnnouncementMarqueeDirection;
 }> {
   try {
     const { data } = await supabase
       .from("site_settings")
       .select("key, value")
-      .in("key", [DISPLAY_MODE_KEY, ROTATION_SECONDS_KEY]);
+      .in("key", [DISPLAY_MODE_KEY, ROTATION_SECONDS_KEY, MARQUEE_SPEED_KEY, MARQUEE_DIRECTION_KEY]);
 
     const map = Object.fromEntries((data || []).map((r: any) => [r.key, r.value]));
+    const rawMode = map[DISPLAY_MODE_KEY];
     const displayMode: AnnouncementDisplayMode =
-      map[DISPLAY_MODE_KEY] === "single" ? "single" : "rotate";
+      rawMode === "single" || rawMode === "marquee" ? rawMode : "rotate";
     const parsedSec = parseInt(map[ROTATION_SECONDS_KEY] || "6", 10);
     const rotationSeconds = Number.isFinite(parsedSec) ? Math.min(30, Math.max(3, parsedSec)) : 6;
-    return { displayMode, rotationSeconds };
+    const parsedSpeed = parseInt(map[MARQUEE_SPEED_KEY] || "28", 10);
+    const marqueeSpeedSeconds = Number.isFinite(parsedSpeed) ? Math.min(90, Math.max(10, parsedSpeed)) : 28;
+    const marqueeDirection: AnnouncementMarqueeDirection =
+      map[MARQUEE_DIRECTION_KEY] === "right" ? "right" : "left";
+    return { displayMode, rotationSeconds, marqueeSpeedSeconds, marqueeDirection };
   } catch {
-    return { displayMode: "rotate", rotationSeconds: 6 };
+    return {
+      displayMode: "rotate",
+      rotationSeconds: 6,
+      marqueeSpeedSeconds: 28,
+      marqueeDirection: "left",
+    };
   }
 }
 
 export async function saveAnnouncementDisplaySettings(
   displayMode: AnnouncementDisplayMode,
   rotationSeconds: number,
-  freeShippingThreshold?: number
+  freeShippingThreshold?: number,
+  marqueeSpeedSeconds: number = 28,
+  marqueeDirection: AnnouncementMarqueeDirection = "left"
 ): Promise<{ success: boolean; error?: string }> {
   const safeSeconds = Math.min(30, Math.max(3, Math.round(rotationSeconds || 6)));
+  const safeSpeed = Math.min(90, Math.max(10, Math.round(marqueeSpeedSeconds || 28)));
+  const safeDirection: AnnouncementMarqueeDirection = marqueeDirection === "right" ? "right" : "left";
+
   const { error: rpcError } = await (supabase.rpc as any)("save_announcement_display_settings", {
     p_display_mode: displayMode,
     p_rotation_seconds: safeSeconds,
@@ -450,6 +472,8 @@ export async function saveAnnouncementDisplaySettings(
       freeShippingThreshold != null && Number.isFinite(freeShippingThreshold)
         ? freeShippingThreshold
         : null,
+    p_marquee_speed_seconds: safeSpeed,
+    p_marquee_direction: safeDirection,
   });
 
   if (!rpcError) {
@@ -459,16 +483,14 @@ export async function saveAnnouncementDisplaySettings(
 
   // Fallback for environments where the new migration is not yet applied
   const nowIso = new Date().toISOString();
-  const { error: err1 } = await supabase.from("site_settings").upsert(
+  const rows = [
     { key: DISPLAY_MODE_KEY, value: displayMode, updated_at: nowIso },
-    { onConflict: "key" }
-  );
-  if (err1) return { success: false, error: err1.message };
-  const { error: err2 } = await supabase.from("site_settings").upsert(
     { key: ROTATION_SECONDS_KEY, value: String(safeSeconds), updated_at: nowIso },
-    { onConflict: "key" }
-  );
-  if (err2) return { success: false, error: err2.message };
+    { key: MARQUEE_SPEED_KEY, value: String(safeSpeed), updated_at: nowIso },
+    { key: MARQUEE_DIRECTION_KEY, value: safeDirection, updated_at: nowIso },
+  ];
+  const { error } = await supabase.from("site_settings").upsert(rows, { onConflict: "key" });
+  if (error) return { success: false, error: error.message };
   clearStoreSettingsCache();
   return { success: true };
 }
@@ -549,6 +571,8 @@ export async function fetchActiveStorefrontAnnouncements(): Promise<Announcement
       settings.displayMode === "single" ? resolved.slice(0, 1) : resolved,
     displayMode: settings.displayMode,
     rotationSeconds: settings.rotationSeconds,
+    marqueeSpeedSeconds: settings.marqueeSpeedSeconds,
+    marqueeDirection: settings.marqueeDirection,
   };
 }
 

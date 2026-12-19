@@ -155,6 +155,7 @@ const ProductDetail = () => {
     { id: "ingredients", label: "Ingredients" },
     { id: "how-to-use", label: "How to Use" },
     { id: "benefits", label: "Benefits" },
+    { id: "returns", label: "Return Policy" },
   ];
 
   const isStructuredDataEnabled = isFeatureEnabledSync("product_structured_data");
@@ -410,7 +411,9 @@ const ProductDetail = () => {
                 </div>
                 <div className="text-center">
                   <RotateCcw size={24} className="text-secondary mx-auto mb-1" />
-                  <span className="text-xs text-muted-foreground">30 Day Returns</span>
+                  <Link to="/return-policy" className="text-xs text-muted-foreground hover:text-secondary underline-offset-2 hover:underline">
+                    {product.return_policy_override ? "Product Return Policy" : "7-Day Return Policy"}
+                  </Link>
                 </div>
               </div>
 
@@ -441,6 +444,36 @@ const ProductDetail = () => {
               {activeTab === "ingredients" && renderTabContent(product.ingredients, "No ingredient information available.")}
               {activeTab === "how-to-use" && renderTabContent(product.how_to_use, "No usage instructions available.")}
               {activeTab === "benefits" && renderTabContent(product.benefits, "No benefits information available.")}
+              {activeTab === "returns" && (
+                <div className="space-y-3">
+                  {product.return_policy_override ? (
+                    <>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+                        Product-Specific Return Policy
+                        {product.return_policy_override_effective_date
+                          ? ` · Effective ${product.return_policy_override_effective_date}`
+                          : ""}
+                      </p>
+                      {renderTabContent(product.return_policy_override, settings.return_policy_summary)}
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        {settings.return_policy_summary}
+                        {settings.return_policy_effective_date
+                          ? ` (Effective ${settings.return_policy_effective_date})`
+                          : ""}
+                      </p>
+                      {renderTabContent(settings.return_policy_html, settings.return_policy_summary)}
+                    </>
+                  )}
+                  <p className="text-xs">
+                    <Link to="/return-policy" className="text-secondary underline hover:opacity-80">
+                      Read full {settings.return_policy_title}
+                    </Link>
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

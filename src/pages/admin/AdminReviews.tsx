@@ -39,20 +39,45 @@ const AdminReviews = () => {
 
   useEffect(() => { void fetchReviews(); }, [fetchReviews]);
 
-  const updateStatus = async (id: string, is_approved: boolean) => {
-    const { error } = await supabase.from("reviews").update({ is_approved }).eq("id", id);
-    if (error) {
-      toast({ title: "Update Failed", description: error.message, variant: "destructive" });
-      return;
+  const updateStatus = async (id: string, nextStatus: "approved" | "rejected" | "pending") => {
+    let reason: string | null = null;
+    if (nextStatus === "rejected") {
+      const input = window.prompt("Optional reason for rejecting this review (visible to the customer):", "");
+      if (input === null) return; // cancelled
+      reason = input.trim() || null;
     }
+
+    const is_approved = nextStatus === "approved";
+    const { error: rpcError } = await (supabase.rpc as any)("moderate_product_review", {
+      p_review_id: id,
+      p_status: nextStatus,
+      p_reason: reason,
+    });
+
+    if (rpcError) {
+      // Graceful fallback when migration hasn't added the RPC yet
+      const { error } = await supabase.from("reviews").update({ is_approved }).eq("id", id);
+      if (error) {
+        toast({ title: "Update Failed", description: error.message, variant: "destructive" });
+        return;
+      }
+    }
+
     await logAdminActivity({
       action: "status_change",
       entityType: "review",
       entityId: id,
-      summary: is_approved ? "Approved customer review" : "Unapproved / rejected customer review",
-      after: { is_approved },
+      summary: `Set review moderation status to ${nextStatus}`,
+      after: { moderation_status: nextStatus, is_approved, rejection_reason: reason },
     });
-    toast({ title: is_approved ? "Review approved" : "Review rejected" });
+    toast({
+      title:
+        nextStatus === "approved"
+          ? "Review approved"
+          : nextStatus === "rejected"
+            ? "Review rejected"
+            : "Review moved to pending",
+    });
     fetchReviews();
   };
 
@@ -76,9 +101,17 @@ const AdminReviews = () => {
     fetchReviews();
   };
 
-  const filtered = filter === "all" ? reviews
-    : filter === "pending" ? reviews.filter(r => !r.is_approved)
-    : reviews.filter(r => r.is_approved);
+  const getRowStatus = (r: any): "pending" | "approved" | "rejected" => {
+    if (r.moderation_status === "approved" || r.moderation_status === "rejected" || r.moderation_status === "pending") {
+      return r.moderation_status;
+    }
+    return r.is_approved ? "approved" : "pending";
+  };
+
+  const filtered =
+    filter === "all"
+      ? reviews
+      : reviews.filter((r) => getRowStatus(r) === filter);
 
   return (
     <div className="space-y-6">
@@ -90,6 +123,7 @@ const AdminReviews = () => {
             <SelectItem value="all">All Reviews</SelectItem>
             <SelectItem value="pending">Pending</SelectItem>
             <SelectItem value="approved">Approved</SelectItem>
+            <SelectItem value="rejected">Rejected</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -126,23 +160,41 @@ const AdminReviews = () => {
                   <TableCell className="text-sm">{r.title || "—"}</TableCell>
                   <TableCell className="text-sm max-w-xs truncate">{r.content || "—"}</TableCell>
                   <TableCell>
-                    <span className={`text-xs font-medium px-2 py-1 rounded-full ${r.is_approved ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}>
-                      {r.is_approved ? "Approved" : "Pending"}
-                    </span>
+                    {(() => {
+                      const status = getRowStatus(r);
+                      const cls =
+                        status === "approved"
+                          ? "bg-green-100 text-green-800"
+                          : status === "rejected"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-yellow-100 text-yellow-800";
+                      return (
+                        <div className="space-y-0.5">
+                          <span className={`text-xs font-medium px-2 py-1 rounded-full capitalize ${cls}`}>
+                            {status}
+                          </span>
+                          {status === "rejected" && r.rejection_reason && (
+                            <p className="text-[10px] text-muted-foreground max-w-[160px] truncate" title={r.rejection_reason}>
+                              {r.rejection_reason}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      {!r.is_approved && (
-                        <Button variant="ghost" size="icon" onClick={() => updateStatus(r.id, true)} title="Approve">
+                      {getRowStatus(r) !== "approved" && (
+                        <Button variant="ghost" size="icon" onClick={() => updateStatus(r.id, "approved")} title="Approve">
                           <Check className="h-4 w-4 text-green-600" />
                         </Button>
                       )}
-                      {r.is_approved && (
-                        <Button variant="ghost" size="icon" onClick={() => updateStatus(r.id, false)} title="Reject">
-                          <X className="h-4 w-4 text-yellow-600" />
+                      {getRowStatus(r) !== "rejected" && (
+                        <Button variant="ghost" size="icon" onClick={() => updateStatus(r.id, "rejected")} title="Reject">
+                          <X className="h-4 w-4 text-amber-600" />
                         </Button>
                       )}
-                      <Button variant="ghost" size="icon" onClick={() => setDeleteTargetId(r.id)}>
+                      <Button variant="ghost" size="icon" onClick={() => setDeleteTargetId(r.id)} title="Delete">
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     </div>

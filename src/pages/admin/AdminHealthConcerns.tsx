@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { Switch } from "@/components/ui/switch";
 import { validateHealthConcernInput, generateSlug } from "@/lib/cmsValidation";
 import { AdminErrorBanner, AdminTableLoadingRows } from "@/components/admin/AdminListStatus";
+import { resolveConcernIcon, SUPPORTED_CONCERN_ICON_NAMES } from "@/lib/wellnessConcerns";
 import { logAdminActivity } from "@/lib/adminActivityLog";
 
 const emptyForm = { name: "", slug: "", description: "", icon: "", sort_order: "0", is_active: true };
@@ -193,7 +194,23 @@ const AdminHealthConcerns = () => {
                 <TableRow key={c.id}>
                   <TableCell className="font-medium">{c.name}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{c.slug}</TableCell>
-                  <TableCell className="text-sm">{c.icon || "—"}</TableCell>
+                  <TableCell className="text-sm">
+                    {(() => {
+                      const resolved = resolveConcernIcon(c.icon, c.slug);
+                      return (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-leaf/10 text-secondary">
+                            {resolved.kind === "emoji" ? (
+                              <span aria-hidden="true">{resolved.emoji}</span>
+                            ) : (
+                              <resolved.Icon className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </span>
+                          <span className="text-xs text-muted-foreground font-mono">{c.icon || "Leaf (fallback)"}</span>
+                        </div>
+                      );
+                    })()}
+                  </TableCell>
                   <TableCell>
                     <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${c.is_active !== false ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
                       {c.is_active !== false ? "Active" : "Inactive"}
@@ -218,7 +235,25 @@ const AdminHealthConcerns = () => {
             <div><Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Immunity" /></div>
             <div><Label>Slug</Label><Input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} placeholder="immunity" /></div>
             <div><Label>Description</Label><Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} /></div>
-            <div><Label>Icon (emoji or icon name)</Label><Input value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })} placeholder="🛡️ or Shield" /></div>
+            <div>
+              <Label>Icon (icon name or emoji)</Label>
+              <div className="flex items-center gap-2 mt-1">
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-leaf/10 text-secondary">
+                  {(() => {
+                    const resolved = resolveConcernIcon(form.icon, form.slug);
+                    return resolved.kind === "emoji" ? (
+                      <span aria-hidden="true">{resolved.emoji}</span>
+                    ) : (
+                      <resolved.Icon className="h-5 w-5" aria-hidden="true" />
+                    );
+                  })()}
+                </span>
+                <Input value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })} placeholder="Moon, Leaf, Shield, or 🌿" />
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Supported names: {SUPPORTED_CONCERN_ICON_NAMES.join(", ")} (or paste any emoji).
+              </p>
+            </div>
             <div><Label>Sort Order</Label><Input type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} /></div>
             <div className="flex items-center justify-between pt-2">
               <Label htmlFor="concern-active" className="cursor-pointer">Active on Storefront</Label>

@@ -18,7 +18,12 @@ import { RevisionHistoryDialog } from "@/components/admin/RevisionHistoryDialog"
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from "@/lib/dateTimeLocal";
 import { isValidNavigationUrl } from "@/lib/navigation";
 import { logAdminActivity } from "@/lib/adminActivityLog";
-import { getBannerEffectiveStatus, type BannerEffectiveStatus } from "@/lib/bannerStatus";
+import {
+  filterLiveHeroBanners,
+  getBannerEffectiveStatus,
+  getBannerStatusDetails,
+  type BannerEffectiveStatus,
+} from "@/lib/bannerStatus";
 
 const emptyForm = {
   title: "",
@@ -258,6 +263,7 @@ const AdminBanners = () => {
     Scheduled: { label: "Scheduled", cls: "bg-blue-100 text-blue-800 border-blue-200" },
     Expired: { label: "Expired", cls: "bg-amber-100 text-amber-800 border-amber-200" },
     Inactive: { label: "Inactive", cls: "bg-muted text-muted-foreground border-border" },
+    Blocked: { label: "Blocked", cls: "bg-destructive/10 text-destructive border-destructive/30" },
   };
 
   const activeGuidance = SLOT_GUIDANCE[form.position] || SLOT_GUIDANCE.hero;
@@ -270,7 +276,8 @@ const AdminBanners = () => {
         ? `Linked product "${matchedProduct.name}" is currently Draft/Inactive.`
         : null;
 
-  const liveHeroCount = banners.filter((b) => b.position === "hero" && getBannerEffectiveStatus(b) === "Live").length;
+  const liveHeroBanners = filterLiveHeroBanners(banners);
+  const liveHeroCount = liveHeroBanners.length;
   const expiredActiveBanners = banners.filter((b) => b.is_active && getBannerEffectiveStatus(b) === "Expired");
 
   return (
@@ -305,6 +312,39 @@ const AdminBanners = () => {
         </div>
       )}
 
+      {/* Exact Storefront Hero Query Preview */}
+      <Card className="border-primary/20 bg-muted/20">
+        <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Homepage Hero Preview (matches live storefront query)
+            </p>
+            {liveHeroBanners.length > 0 ? (
+              <p className="text-sm text-foreground">
+                Showing <strong>{liveHeroBanners.length}</strong> live hero banner(s). First slide:{" "}
+                <strong className="text-primary">{liveHeroBanners[0].title}</strong>
+                {liveHeroBanners[0].cta_link ? (
+                  <span className="text-xs text-muted-foreground ml-1.5 font-mono">
+                    → {liveHeroBanners[0].cta_link}
+                  </span>
+                ) : null}
+              </p>
+            ) : (
+              <p className="text-sm text-amber-800 dark:text-amber-200">
+                No hero banner is currently live — homepage displays the <strong>Store Settings fallback hero</strong>. Activate and schedule a Hero Carousel banner below to override it.
+              </p>
+            )}
+          </div>
+          {liveHeroBanners.length > 0 && liveHeroBanners[0].image_url && (
+            <img
+              src={liveHeroBanners[0].image_url}
+              alt={liveHeroBanners[0].title}
+              className="w-40 h-16 object-cover rounded-md border shrink-0"
+            />
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardContent className="p-0 overflow-x-auto">
           <Table>
@@ -327,7 +367,8 @@ const AdminBanners = () => {
                 </TableRow>
               )}
               {banners.map((b) => {
-                const eff = getBannerEffectiveStatus(b);
+                const details = getBannerStatusDetails(b);
+                const eff = details.status;
                 const pill = statusStyles[eff];
                 const expiredWhileActive = eff === "Expired" && b.is_active;
                 return (
@@ -355,18 +396,21 @@ const AdminBanners = () => {
                     </TableCell>
                     <TableCell>{b.sort_order}</TableCell>
                     <TableCell>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge variant="outline" className={pill.cls}>
-                          {pill.label}
-                        </Badge>
-                        {expiredWhileActive && (
-                          <span
-                            className="inline-flex items-center gap-1 text-[11px] text-amber-700"
-                            title="Banner is toggled Active but end schedule has passed, so it is hidden from the storefront."
-                          >
-                            <AlertTriangle className="h-3.5 w-3.5" /> Active flag past end date
-                          </span>
-                        )}
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="outline" className={pill.cls}>
+                            {pill.label}
+                          </Badge>
+                          {expiredWhileActive && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] text-amber-700"
+                              title="Banner is toggled Active but end schedule has passed, so it is hidden from the storefront."
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" /> Active flag past end date
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-muted-foreground max-w-[220px]">{details.reason}</span>
                       </div>
                     </TableCell>
                     <TableCell className="text-right">

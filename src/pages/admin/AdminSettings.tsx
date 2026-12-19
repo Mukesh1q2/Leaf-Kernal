@@ -210,11 +210,59 @@ const AdminSettings = () => {
                 <div><Label>FSSAI License Number</Label><Input value={settings.fssai_number || ""} onChange={(e) => update("fssai_number", e.target.value)} /></div>
                 <div><Label>GSTIN (15-character)</Label><Input value={settings.gstin || ""} onChange={(e) => update("gstin", e.target.value.toUpperCase())} placeholder="07AANFL1400G1ZO" maxLength={15} className="font-mono uppercase" /></div>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-6">
                 <label className="flex items-center gap-2 text-sm">
                   <Switch checked={settings.maintenance_mode === "true"} onCheckedChange={(v) => update("maintenance_mode", v ? "true" : "false")} />
                   Maintenance Mode
                 </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch checked={settings.quiz_enabled !== "false"} onCheckedChange={(v) => update("quiz_enabled", v ? "true" : "false")} />
+                  Show Wellness Quiz in Header, Mobile &amp; Footer Navigation
+                </label>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">Default Return &amp; Replacement Policy</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <Label>Policy Title</Label>
+                  <Input
+                    value={settings.return_policy_title || ""}
+                    onChange={(e) => update("return_policy_title", e.target.value)}
+                    placeholder="Return & Replacement Policy"
+                  />
+                </div>
+                <div>
+                  <Label>Effective Date</Label>
+                  <Input
+                    type="date"
+                    value={settings.return_policy_effective_date || ""}
+                    onChange={(e) => update("return_policy_effective_date", e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <Label>Short Policy Summary (shown on product &amp; bundle pages)</Label>
+                <Input
+                  value={settings.return_policy_summary || ""}
+                  onChange={(e) => update("return_policy_summary", e.target.value)}
+                  placeholder="7-day return & replacement window for damaged, wrong, defective, or missing items."
+                />
+              </div>
+              <div>
+                <Label>Full Policy Content (HTML supported, sanitized before rendering)</Label>
+                <Textarea
+                  value={settings.return_policy_html || ""}
+                  onChange={(e) => update("return_policy_html", e.target.value)}
+                  rows={8}
+                  placeholder="<h2>1. Eligibility</h2><p>...</p>"
+                  className="font-mono text-xs"
+                />
               </div>
             </CardContent>
           </Card>

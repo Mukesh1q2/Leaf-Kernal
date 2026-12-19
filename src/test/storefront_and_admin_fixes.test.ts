@@ -18,7 +18,6 @@ vi.mock("@/integrations/supabase/client", () => ({
 import {
   isRetiredHealthConcern,
   filterActiveStorefrontConcerns,
-  RETIRED_HEALTH_CONCERN_SLUGS,
 } from "@/lib/wellnessConcerns";
 import { deriveQuizFormatOptions, scoreProductsForQuiz } from "@/lib/quiz";
 
@@ -26,25 +25,20 @@ const readRepoFile = (relPath: string) =>
   fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
 
 describe("Storefront & Admin Fixes Regression Suite", () => {
-  describe("1. Retired health concerns removal", () => {
-    it("identifies and filters all 6 retired health concerns cleanly", () => {
+  describe("1. CMS-controlled health concerns visibility", () => {
+    it("filters strictly by CMS is_active flag without hardcoded slug or name blocking", () => {
       const dbConcerns = [
-        { slug: "gut-care", name: "Gut Care", is_active: true },
+        { slug: "gut-care", name: "Gut Care", is_active: false },
         { slug: "immunity", name: "Immunity", is_active: true },
-        { slug: "joint-care", name: "Joint Care", is_active: true },
+        { slug: "joint-care", name: "Joint Care", is_active: false },
         { slug: "sleep-care", name: "Sleep Care", is_active: true },
-        { slug: "skin-hair", name: "Skin & Hair", is_active: true },
-        { slug: "metabolism", name: "Metabolism", is_active: true },
         { slug: "mind-focus", name: "Mind & Focus", is_active: true },
-        { slug: "mens-health", name: "Men's Health", is_active: true },
-        { slug: "womens-health", name: "Women's Health", is_active: true },
         { slug: "nutrition-support", name: "Nutrition Support", is_active: true },
         { slug: "heart", name: "Heart", is_active: true },
       ];
 
-      expect(isRetiredHealthConcern({ slug: "gut-care", name: "Gut Care", is_active: true })).toBe(true);
-      expect(isRetiredHealthConcern({ slug: "radiant-skin-hair", name: "Radiant Skin & Hair", is_active: true })).toBe(true);
-      expect(isRetiredHealthConcern({ slug: "womens-health", name: "Women's Health", is_active: true })).toBe(true);
+      expect(isRetiredHealthConcern({ slug: "gut-care", name: "Gut Care", is_active: false })).toBe(true);
+      expect(isRetiredHealthConcern({ slug: "gut-care", name: "Gut Care", is_active: true })).toBe(false);
       expect(isRetiredHealthConcern({ slug: "immunity", name: "Immunity", is_active: true })).toBe(false);
       expect(isRetiredHealthConcern({ slug: "immunity", name: "Immunity", is_active: false })).toBe(true);
 
@@ -56,9 +50,6 @@ describe("Storefront & Admin Fixes Regression Suite", () => {
         "nutrition-support",
         "heart",
       ]);
-      for (const retiredSlug of RETIRED_HEALTH_CONCERN_SLUGS) {
-        expect(activeOnly.some((c) => c.slug === retiredSlug)).toBe(false);
-      }
     });
 
     it("removes hardcoded retired concern fallbacks from storefront components and includes a reversible deactivation migration", () => {
@@ -174,7 +165,7 @@ describe("Storefront & Admin Fixes Regression Suite", () => {
       expect(formats.some((f) => f.id === "oils-ghee")).toBe(false);
     });
 
-    it("excludes retired concerns, inactive/OOS items, and handles small match counts cleanly", () => {
+    it("excludes inactive concerns, inactive/OOS items, and handles small match counts cleanly", () => {
       const results = scoreProductsForQuiz(
         sampleCatalog,
         { concerns: ["sleep-care", "joint-care"], lifestyle: "stressed", ageBand: "31-45", format: "herbal-capsules" },
@@ -186,7 +177,6 @@ describe("Storefront & Admin Fixes Regression Suite", () => {
       expect(results.some((r) => r.product.id === "p-inactive")).toBe(false);
       expect(results[0].product.id).toBe("p-ashwa");
       expect(results[0].matchType).toBe("exact");
-      expect(results[0].reasons.join(" ")).not.toContain("Joint Care");
       // Small catalog still returns active catalog alternatives cleanly labeled `catalog`
       const extra = results.find((r) => r.product.id === "p-moringa");
       expect(extra?.matchType).toBe("catalog");
