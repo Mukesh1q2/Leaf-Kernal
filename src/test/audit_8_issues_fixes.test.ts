@@ -220,7 +220,7 @@ describe("Audit Fixes — 8 Storefront, CMS & Backend Issues", () => {
     badConfig.steps[1].options[0].targetConcerns = ["gut-care"];
     const badRes = validateQuizConfig(badConfig, ["immunity"]);
     expect(badRes.valid).toBe(false);
-    expect(badRes.errors.some((e) => e.includes("retired health concern"))).toBe(true);
+    expect(badRes.errors.some((e) => e.includes("inactive concern"))).toBe(true);
 
     const sampleCatalog = [
       {

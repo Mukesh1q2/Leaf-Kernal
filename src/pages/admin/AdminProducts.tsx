@@ -53,6 +53,8 @@ interface Product {
   length_cm?: number | null;
   width_cm?: number | null;
   height_cm?: number | null;
+  return_policy_override?: string | null;
+  return_policy_override_effective_date?: string | null;
 }
 
 const emptyForm = {
@@ -61,6 +63,7 @@ const emptyForm = {
   ingredients: "", how_to_use: "", benefits: "", category_id: "",
   image_url: "", gallery_urls: [] as string[], seo_title: "", seo_description: "",
   weight_grams: "200", length_cm: "20", width_cm: "10", height_cm: "15",
+  return_policy_override: "", return_policy_override_effective_date: "",
 };
 
 const AdminProducts = () => {
@@ -212,6 +215,8 @@ const AdminProducts = () => {
       length_cm: String(p.length_cm ?? 20),
       width_cm: String(p.width_cm ?? 10),
       height_cm: String(p.height_cm ?? 15),
+      return_policy_override: p.return_policy_override || "",
+      return_policy_override_effective_date: p.return_policy_override_effective_date || "",
     });
     setDialogOpen(true);
 
@@ -243,6 +248,8 @@ const AdminProducts = () => {
         length_cm: String((fullProduct as any).length_cm ?? 20),
         width_cm: String((fullProduct as any).width_cm ?? 10),
         height_cm: String((fullProduct as any).height_cm ?? 15),
+        return_policy_override: (fullProduct as any).return_policy_override || "",
+        return_policy_override_effective_date: (fullProduct as any).return_policy_override_effective_date || "",
       });
     }
     setSelectedConcernIds((phc || []).map((row: any) => row.concern_id));
@@ -294,6 +301,8 @@ const AdminProducts = () => {
       length_cm: Math.max(1, Number(form.length_cm) || 15),
       width_cm: Math.max(1, Number(form.width_cm) || 12),
       height_cm: Math.max(1, Number(form.height_cm) || 8),
+      return_policy_override: form.return_policy_override?.trim() || null,
+      return_policy_override_effective_date: form.return_policy_override_effective_date?.trim() || null,
     };
 
     let targetProductId = editId;
@@ -828,12 +837,34 @@ const AdminProducts = () => {
             <TabsContent value="details" className="space-y-4 mt-4">
               <div><Label>Ingredients</Label><Textarea value={form.ingredients} onChange={(e) => setForm({ ...form, ingredients: e.target.value })} rows={3} /></div>
               <div><Label>How to Use</Label><Textarea value={form.how_to_use} onChange={(e) => setForm({ ...form, how_to_use: e.target.value })} rows={3} /></div>
+            <div>
+              <Label>Benefits</Label>
+              <Suspense fallback={<div className="h-28 rounded-md border border-border bg-muted/40 animate-pulse" />}>
+                <RichTextEditor content={form.benefits} onChange={(html) => setForm({ ...form, benefits: html })} placeholder="List product benefits..." />
+              </Suspense>
+            </div>
+            <div className="pt-3 border-t space-y-3">
               <div>
-                <Label>Benefits</Label>
-                <Suspense fallback={<div className="h-28 rounded-md border border-border bg-muted/40 animate-pulse" />}>
-                  <RichTextEditor content={form.benefits} onChange={(html) => setForm({ ...form, benefits: html })} placeholder="List product benefits..." />
-                </Suspense>
+                <Label>Return Policy Override (Optional)</Label>
+                <p className="text-[11px] text-muted-foreground mb-1">
+                  Leave blank to use the storewide default return policy configured in Admin → Settings.
+                </p>
+                <Textarea
+                  value={form.return_policy_override}
+                  onChange={(e) => setForm({ ...form, return_policy_override: e.target.value })}
+                  rows={3}
+                  placeholder="Optional product-specific return/replacement note or HTML..."
+                />
               </div>
+              <div>
+                <Label>Override Effective Date (Optional)</Label>
+                <Input
+                  type="date"
+                  value={form.return_policy_override_effective_date}
+                  onChange={(e) => setForm({ ...form, return_policy_override_effective_date: e.target.value })}
+                />
+              </div>
+            </div>
             </TabsContent>
 
             <TabsContent value="inventory" className="space-y-4 mt-4">
@@ -932,6 +963,8 @@ const AdminProducts = () => {
             length_cm: String(payload.length_cm ?? 20),
             width_cm: String(payload.width_cm ?? 10),
             height_cm: String(payload.height_cm ?? 15),
+            return_policy_override: payload.return_policy_override || "",
+            return_policy_override_effective_date: payload.return_policy_override_effective_date || "",
           });
           toast({ title: "Restored product draft from revision" });
         }}

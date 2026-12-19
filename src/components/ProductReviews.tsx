@@ -22,6 +22,8 @@ interface ReviewItem {
 interface MyReviewSummary {
   id: string;
   is_approved: boolean;
+  moderation_status?: "pending" | "approved" | "rejected" | string;
+  rejection_reason?: string | null;
   rating: number;
   title: string | null;
   content: string | null;
@@ -243,25 +245,44 @@ const ProductReviews = ({ productId }: Props) => {
 
       {user && !checkingEligibility && alreadyReviewed && (
         <div className="border border-border rounded-xl p-4 mb-6 bg-muted/20">
-          <p className="text-sm font-medium text-foreground flex items-center gap-2">
-            {myReview && !myReview.is_approved ? (
+          {(() => {
+            const status =
+              myReview?.moderation_status ||
+              (myReview?.is_approved ? "approved" : "pending");
+            return (
               <>
-                <Clock size={15} className="text-amber-600 shrink-0" />
-                <span>Your review has been submitted and is awaiting moderation approval.</span>
+                <p className="text-sm font-medium text-foreground flex items-center gap-2">
+                  {status === "rejected" ? (
+                    <>
+                      <AlertCircle size={15} className="text-destructive shrink-0" />
+                      <span>Your review was not approved for publication.</span>
+                    </>
+                  ) : status === "pending" ? (
+                    <>
+                      <Clock size={15} className="text-amber-600 shrink-0" />
+                      <span>Your review has been submitted and is awaiting moderation approval.</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={15} className="text-secondary shrink-0" />
+                      <span>Thanks — your verified review is published.</span>
+                    </>
+                  )}
+                </p>
+                {status === "rejected" && myReview?.rejection_reason && (
+                  <p className="text-xs text-destructive mt-1.5">
+                    Reason: {myReview.rejection_reason}
+                  </p>
+                )}
+                {myReview && status !== "approved" && myReview.content && (
+                  <div className="mt-2 pt-2 border-t border-border/60 text-xs text-muted-foreground">
+                    {myReview.title && <p className="font-semibold text-foreground">{myReview.title}</p>}
+                    <p className="mt-0.5">{myReview.content}</p>
+                  </div>
+                )}
               </>
-            ) : (
-              <>
-                <ShieldCheck size={15} className="text-secondary shrink-0" />
-                <span>Thanks — you've already reviewed this product.</span>
-              </>
-            )}
-          </p>
-          {myReview && !myReview.is_approved && myReview.content && (
-            <div className="mt-2 pt-2 border-t border-border/60 text-xs text-muted-foreground">
-              {myReview.title && <p className="font-semibold text-foreground">{myReview.title}</p>}
-              <p className="mt-0.5">{myReview.content}</p>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

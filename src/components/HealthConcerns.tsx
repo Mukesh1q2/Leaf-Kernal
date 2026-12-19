@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
-import { Heart, Shield, Moon, Brain, Leaf, LucideIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { filterActiveStorefrontConcerns } from "@/lib/wellnessConcerns";
+import { filterActiveStorefrontConcerns, resolveConcernIcon } from "@/lib/wellnessConcerns";
 
 interface HealthConcernItem {
   id: string;
@@ -14,17 +13,6 @@ interface HealthConcernItem {
   sort_order: number;
   is_active?: boolean | null;
 }
-
-const ICON_MAP: Record<string, LucideIcon> = {
-  immunity: Shield,
-  "heart-care": Heart,
-  heart: Heart,
-  "sleep-care": Moon,
-  "mind-focus": Brain,
-  "nutrition-support": Leaf,
-  nutrition: Leaf,
-  "stress-relief": Moon,
-};
 
 const HealthConcerns = () => {
   const [concerns, setConcerns] = useState<HealthConcernItem[]>([]);
@@ -64,14 +52,13 @@ const HealthConcerns = () => {
   }
 
   const itemsToRender = concerns.map((c) => {
-    const IconComponent = ICON_MAP[c.slug] || Leaf;
+    const resolvedIcon = resolveConcernIcon(c.icon, c.slug);
     return {
       id: c.id,
       label: c.name,
       desc: c.description || "Holistic wellness",
       slug: c.slug,
-      iconComponent: IconComponent,
-      iconEmoji: c.icon && c.icon.length <= 4 ? c.icon : null,
+      resolvedIcon,
     };
   });
 
@@ -120,10 +107,14 @@ const HealthConcerns = () => {
                   className="group flex flex-col items-center p-4 bg-background rounded-xl hover:shadow-lg transition-all duration-300 hover:-translate-y-1 text-center"
                 >
                   <div className="w-14 h-14 rounded-full bg-leaf/10 flex items-center justify-center mb-3 group-hover:bg-secondary group-hover:text-secondary-foreground transition-colors text-xl">
-                    {item.iconEmoji ? (
-                      <span>{item.iconEmoji}</span>
+                    {item.resolvedIcon.kind === "emoji" ? (
+                      <span aria-hidden="true">{item.resolvedIcon.emoji}</span>
                     ) : (
-                      <item.iconComponent size={24} className="text-secondary group-hover:text-secondary-foreground" />
+                      <item.resolvedIcon.Icon
+                        size={24}
+                        aria-hidden="true"
+                        className="text-secondary group-hover:text-secondary-foreground"
+                      />
                     )}
                   </div>
                   <span className="text-sm font-semibold text-foreground text-center line-clamp-1">{item.label}</span>

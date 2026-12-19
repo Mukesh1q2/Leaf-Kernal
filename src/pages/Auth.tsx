@@ -49,15 +49,28 @@ const Auth = () => {
   }, [searchParams]);
 
   const handleClaimReferral = async () => {
-    const code =
+    const code = (
       referralCode.trim() ||
       sessionStorage.getItem("lk_referral_code") ||
-      localStorage.getItem("lk_referral_code");
+      localStorage.getItem("lk_referral_code") ||
+      ""
+    ).toUpperCase();
     if (!code) return;
     try {
-      await supabase.rpc("claim_referral", { p_code: code });
-      sessionStorage.removeItem("lk_referral_code");
-      localStorage.removeItem("lk_referral_code");
+      const { data, error } = await supabase.rpc("claim_referral", { p_code: code });
+      const result = (data || {}) as { success?: boolean; error?: string };
+      const isPermanentFailure =
+        !error &&
+        result.success === false &&
+        /already claimed|invalid referral|own referral|same email|not eligible/i.test(result.error || "");
+
+      if ((!error && result.success !== false) || isPermanentFailure) {
+        sessionStorage.removeItem("lk_referral_code");
+        localStorage.removeItem("lk_referral_code");
+      }
+      if (!error && result.success === false && result.error) {
+        toast.info(result.error);
+      }
     } catch (e) {
       console.warn("Could not link referral code:", e);
     }
@@ -201,9 +214,9 @@ const Auth = () => {
             </div>
             <h2 className="text-2xl font-heading font-bold text-foreground">Verify Your Email</h2>
             <p className="text-muted-foreground text-sm leading-relaxed">
-              We sent an account activation link from <strong>customercare@leafandkernel.com</strong> to{" "}
-              <strong className="text-foreground">{verificationEmail}</strong>. Please check your inbox (and spam
-              folder) and click the link to activate your account.
+              Supabase has been asked to send an activation link to{" "}
+              <strong className="text-foreground">{verificationEmail}</strong>. Please check your inbox and spam
+              folder, then click the link to activate your account. If it does not arrive within a couple of minutes, use the resend button below.
             </p>
             <div className="pt-2 space-y-3">
               <Button
@@ -398,8 +411,10 @@ const Auth = () => {
                       setReferralCode(val);
                       if (val) {
                         sessionStorage.setItem("lk_referral_code", val);
+                        localStorage.setItem("lk_referral_code", val);
                       } else {
                         sessionStorage.removeItem("lk_referral_code");
+                        localStorage.removeItem("lk_referral_code");
                       }
                     }}
                     className={`${inputClass} font-mono uppercase tracking-wider`}

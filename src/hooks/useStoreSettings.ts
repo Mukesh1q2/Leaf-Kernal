@@ -45,6 +45,11 @@ export interface StoreSettings {
   home_trending_product_ids: string[];
   home_trending_limit: number;
   pincode_check_enabled: boolean;
+  quiz_enabled: boolean;
+  return_policy_title: string;
+  return_policy_summary: string;
+  return_policy_effective_date: string;
+  return_policy_html: string;
   referral_reward_pct: number;
   referral_min_order_inr: number;
   referral_coupon_expiry_days: number;
@@ -104,6 +109,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   home_trending_product_ids: [],
   home_trending_limit: 8,
   pincode_check_enabled: true,
+  quiz_enabled: true,
+  return_policy_title: "Return & Replacement Policy",
+  return_policy_summary: "7-day return & replacement window for damaged, wrong, defective, or missing items.",
+  return_policy_effective_date: "2026-12-20",
+  return_policy_html:
+    "<h2>1. Return &amp; Replacement Eligibility</h2><p>We accept returns or replacements only in the following cases:</p><ul><li>You received a damaged product.</li><li>You received the wrong product.</li><li>The product is defective or unfit for use upon delivery.</li><li>The product is missing from your order.</li></ul><p>To be eligible, you must notify us within <strong>7 days</strong> of receiving your order.</p><h2>2. Products Not Eligible for Return</h2><p>For safety and hygiene reasons, we do not accept returns or exchanges for:</p><ul><li>Opened or used products.</li><li>Products damaged due to improper storage or misuse after delivery.</li><li>Products returned without their original packaging.</li><li>Products reported after the 7-day eligible period.</li></ul><h2>3. How to Request a Return or Replacement</h2><p>Please contact our Customer Support with your Order Number, product name, brief description, and clear photos of the product, packaging, and shipping label. Our team responds within <strong>2 business days</strong>.</p><h2>4. Replacement &amp; Refunds</h2><p>If approved, we ship a replacement at no additional cost (subject to stock availability). If a replacement cannot be arranged, approved refunds are processed to the original payment method within <strong>5–10 business days</strong>. Shipping charges are non-refundable unless the return is due to our error.</p><h2>5. Order Cancellation</h2><p>Orders may be cancelled before they are shipped. Once dispatched, orders cannot be cancelled — but you may request a return or replacement if eligible under this policy.</p>",
   referral_reward_pct: 10,
   referral_min_order_inr: 499,
   referral_coupon_expiry_days: 30,
@@ -157,6 +168,13 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
     home_trending_limit: Math.max(1, Math.min(16, Number(map.home_trending_limit) || 8)),
     pincode_check_enabled:
       map.pincode_check_enabled !== undefined ? map.pincode_check_enabled !== "false" : true,
+    quiz_enabled:
+      map.quiz_enabled !== undefined ? map.quiz_enabled !== "false" : true,
+    return_policy_title: map.return_policy_title || DEFAULT_STORE_SETTINGS.return_policy_title,
+    return_policy_summary: map.return_policy_summary || DEFAULT_STORE_SETTINGS.return_policy_summary,
+    return_policy_effective_date:
+      map.return_policy_effective_date || DEFAULT_STORE_SETTINGS.return_policy_effective_date,
+    return_policy_html: map.return_policy_html || DEFAULT_STORE_SETTINGS.return_policy_html,
     referral_reward_pct: Math.max(1, Math.min(50, Number(map.referral_reward_pct) || 10)),
     referral_min_order_inr:
       map.referral_min_order_inr !== undefined && map.referral_min_order_inr !== ""

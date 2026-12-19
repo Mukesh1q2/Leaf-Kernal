@@ -46,6 +46,7 @@ import { logAdminActivity } from "@/lib/adminActivityLog";
 import {
   AnnouncementBarConfig,
   AnnouncementDisplayMode,
+  AnnouncementMarqueeDirection,
   CouponOption,
   CouponLinkMode,
   AnnouncementStatus,
@@ -86,6 +87,8 @@ export const AdminAnnouncements = () => {
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [displayMode, setDisplayMode] = useState<AnnouncementDisplayMode>("rotate");
   const [rotationSeconds, setRotationSeconds] = useState<number>(6);
+  const [marqueeSpeedSeconds, setMarqueeSpeedSeconds] = useState<number>(28);
+  const [marqueeDirection, setMarqueeDirection] = useState<AnnouncementMarqueeDirection>("left");
   const [savingDisplayMode, setSavingDisplayMode] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const editorCardRef = useRef<HTMLDivElement | null>(null);
@@ -110,6 +113,8 @@ export const AdminAnnouncements = () => {
       setPublicCoupons(couponList);
       setDisplayMode(dispSettings.displayMode);
       setRotationSeconds(dispSettings.rotationSeconds);
+      setMarqueeSpeedSeconds(dispSettings.marqueeSpeedSeconds);
+      setMarqueeDirection(dispSettings.marqueeDirection);
 
       if (annList.length > 0) {
         const target =
@@ -264,7 +269,13 @@ export const AdminAnnouncements = () => {
 
   const handleSaveDisplaySettings = async () => {
     setSavingDisplayMode(true);
-    const res = await saveAnnouncementDisplaySettings(displayMode, rotationSeconds);
+    const res = await saveAnnouncementDisplaySettings(
+      displayMode,
+      rotationSeconds,
+      undefined,
+      marqueeSpeedSeconds,
+      marqueeDirection
+    );
     setSavingDisplayMode(false);
     if (!res.success) {
       toast({ title: "Failed to save display settings", description: res.error, variant: "destructive" });
@@ -273,8 +284,8 @@ export const AdminAnnouncements = () => {
     await logAdminActivity({
       action: "update",
       entityType: "site_settings",
-      summary: `Updated announcement display mode to "${displayMode}" (${rotationSeconds}s interval)`,
-      after: { displayMode, rotationSeconds },
+      summary: `Updated announcement display mode to "${displayMode}" (${displayMode === "marquee" ? `${marqueeSpeedSeconds}s ${marqueeDirection}` : `${rotationSeconds}s`})`,
+      after: { displayMode, rotationSeconds, marqueeSpeedSeconds, marqueeDirection },
     });
     toast({ title: "Multi-announcement bar settings updated" });
   };
@@ -425,6 +436,7 @@ export const AdminAnnouncements = () => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="rotate">Rotate All Active</SelectItem>
+                  <SelectItem value="marquee">Continuous Marquee</SelectItem>
                   <SelectItem value="single">Top Priority Only</SelectItem>
                 </SelectContent>
               </Select>
@@ -441,6 +453,36 @@ export const AdminAnnouncements = () => {
                   />
                   <span className="text-[11px] text-muted-foreground">sec</span>
                 </div>
+              )}
+              {displayMode === "marquee" && (
+                <>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min={10}
+                      max={90}
+                      value={marqueeSpeedSeconds}
+                      onChange={(e) =>
+                        setMarqueeSpeedSeconds(Math.min(90, Math.max(10, parseInt(e.target.value, 10) || 28)))
+                      }
+                      className="h-7 w-16 text-xs font-mono"
+                      aria-label="Marquee loop duration seconds"
+                    />
+                    <span className="text-[11px] text-muted-foreground">s loop</span>
+                  </div>
+                  <Select
+                    value={marqueeDirection}
+                    onValueChange={(v: AnnouncementMarqueeDirection) => setMarqueeDirection(v)}
+                  >
+                    <SelectTrigger className="h-7 w-28 text-xs" aria-label="Marquee direction">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="left">Scroll Left</SelectItem>
+                      <SelectItem value="right">Scroll Right</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>
               )}
               <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={handleSaveDisplaySettings} disabled={savingDisplayMode}>
                 {savingDisplayMode ? "Saving..." : "Apply Mode"}

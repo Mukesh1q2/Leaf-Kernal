@@ -11,6 +11,7 @@ import { useLoyaltyBalance } from "@/lib/loyalty";
 import uvediqLogo from "@/assets/uvediq-logo.png";
 import StorefrontPromoStrip from "@/components/StorefrontPromoStrip";
 import { hasAnyCmsRole } from "@/lib/cmsRoles";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 import {
   buildHeaderNavigation,
   fetchStorefrontNavigation,
@@ -24,6 +25,7 @@ const Header = () => {
   const [categories, setCategories] = useState<{ slug: string; name: string }[]>([]);
   const [cmsNavItems, setCmsNavItems] = useState<NavigationItemRecord[]>([]);
   const { user } = useAuth();
+  const { settings } = useStoreSettings();
   const { itemCount } = useCart();
   const { itemCount: wishlistCount } = useWishlist();
   const { balance: loyaltyBalance } = useLoyaltyBalance();
@@ -74,7 +76,7 @@ const Header = () => {
     };
   }, []);
 
-  const navLinks = buildHeaderNavigation(cmsNavItems, categories);
+  const navLinks = buildHeaderNavigation(cmsNavItems, categories, settings.quiz_enabled);
 
   const renderLinkItem = (
     item: { label: string; href: string; isExternal?: boolean; openInNewTab?: boolean },

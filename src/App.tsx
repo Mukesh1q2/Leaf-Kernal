@@ -24,6 +24,7 @@ import Index from "./pages/Index";
 // Lazy imports for pages
 const Shop = lazy(() => import("./pages/Shop"));
 const Bundles = lazy(() => import("./pages/Bundles"));
+const BundleDetail = lazy(() => import("./pages/BundleDetail"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const Cart = lazy(() => import("./pages/Cart"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -176,6 +177,7 @@ const StorefrontShell = () => {
           <Route path="/" element={<Index />} />
           <Route path="/shop" element={<Shop />} />
           <Route path="/bundles" element={<Bundles />} />
+          <Route path="/bundles/:slug" element={<BundleDetail />} />
           <Route path="/combos" element={<Navigate to="/bundles" replace />} />
           <Route path="/product/:slug" element={<ProductDetail />} />
           <Route path="/cart" element={<Cart />} />

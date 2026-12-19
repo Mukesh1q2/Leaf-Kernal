@@ -11,6 +11,7 @@ import {
   DEFAULT_FOOTER_COMPANY_NAV,
   DEFAULT_FOOTER_SUPPORT_NAV,
   fetchStorefrontNavigation,
+  filterQuizNavItems,
   isValidNavigationUrl,
   type NavigationItemRecord,
 } from "@/lib/navigation";
@@ -77,8 +78,14 @@ const Footer = () => {
     .filter((n) => n.location === "footer_support" && n.is_active && isValidNavigationUrl(n.url))
     .sort((a, b) => a.sort_order - b.sort_order);
 
-  const companyLinks = cmsCompany.length > 0 ? cmsCompany : DEFAULT_FOOTER_COMPANY_NAV;
-  const supportLinks = cmsSupport.length > 0 ? cmsSupport : DEFAULT_FOOTER_SUPPORT_NAV;
+  const companyLinks = filterQuizNavItems(
+    cmsCompany.length > 0 ? cmsCompany : DEFAULT_FOOTER_COMPANY_NAV,
+    settings.quiz_enabled
+  );
+  const supportLinks = filterQuizNavItems(
+    cmsSupport.length > 0 ? cmsSupport : DEFAULT_FOOTER_SUPPORT_NAV,
+    settings.quiz_enabled
+  );
 
   const whatsappHref = `https://wa.me/${(settings.whatsapp_number || "918796745590").replace(/\D/g, "")}`;
 

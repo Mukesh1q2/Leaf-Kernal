@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { isValidNavigationUrl } from "@/lib/navigation";
+import { filterLiveHeroBanners } from "@/lib/bannerStatus";
 import heroImg from "@/assets/hero-superfoods.jpg";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -47,14 +48,12 @@ const HeroSection = () => {
           .order("sort_order", { ascending: true })
           .order("created_at", { ascending: false });
 
-        if (error || !data) return;
+        if (error || !data) {
+          if (error) console.warn("Could not load hero banners:", error.message);
+          return;
+        }
 
-        const now = new Date();
-        const valid = data.filter((b) => {
-          if (b.starts_at && new Date(b.starts_at) > now) return false;
-          if (b.ends_at && new Date(b.ends_at) < now) return false;
-          return true;
-        });
+        const valid = filterLiveHeroBanners(data);
 
         if (mounted) {
           setHeroBanners(valid);

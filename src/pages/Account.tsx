@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWishlist } from "@/contexts/WishlistContext";
 import { supabase } from "@/integrations/supabase/client";
-import { User, Package, Heart, MapPin, LogOut, Edit2, Save, Loader2, Trash2, Plus, Star, RefreshCw, Pause, Play, XCircle, RotateCcw, Truck, Lock, AlertTriangle, Gift } from "lucide-react";
+import { User, Package, Heart, MapPin, LogOut, Edit2, Save, Loader2, Trash2, Plus, Star, RefreshCw, Pause, Play, XCircle, RotateCcw, Truck, Lock, AlertTriangle, Gift, Copy, Check, Ticket } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -46,6 +46,14 @@ const Account = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
+
+  // Refer & Earn state
+  const [referralLoading, setReferralLoading] = useState(false);
+  const [referralError, setReferralError] = useState<string | null>(null);
+  const [referralCode, setReferralCode] = useState("");
+  const [myReferrals, setMyReferrals] = useState<any[]>([]);
+  const [myReferralCoupons, setMyReferralCoupons] = useState<any[]>([]);
+  const [copiedRefKey, setCopiedRefKey] = useState<string | null>(null);
 
   const handleChangePassword = async () => {
     if (newPassword.length < 6) {
@@ -132,6 +140,52 @@ const Account = () => {
     );
   };
 
+  const fetchReferralSummary = async () => {
+    if (!userId) return;
+    setReferralLoading(true);
+    setReferralError(null);
+    try {
+      const { data: rpcData, error: rpcErr } = await (supabase.rpc as any)("get_my_referral_summary");
+      if (!rpcErr && rpcData && rpcData.authenticated) {
+        setReferralCode(rpcData.referral_code || "");
+        setMyReferrals(Array.isArray(rpcData.referrals) ? rpcData.referrals : []);
+        setMyReferralCoupons(Array.isArray(rpcData.coupons) ? rpcData.coupons : []);
+        setReferralLoading(false);
+        return;
+      }
+
+      // Fallback when migration RPC is not deployed yet
+      const { data: existing } = await supabase
+        .from("referral_codes")
+        .select("code")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (existing?.code) {
+        setReferralCode(existing.code);
+      } else {
+        const generated = `LK${userId.slice(0, 6).toUpperCase()}`;
+        await supabase.from("referral_codes").insert({ user_id: userId, code: generated });
+        setReferralCode(generated);
+      }
+
+      const [{ data: refs }, { data: couponsData }] = await Promise.all([
+        supabase.from("referrals").select("*").eq("referrer_id", userId).order("created_at", { ascending: false }),
+        supabase
+          .from("coupons")
+          .select("id, code, discount_value, min_order_value, valid_to, used_count, max_uses, is_active")
+          .eq("issued_for_user_id", userId)
+          .order("created_at", { ascending: false }),
+      ]);
+      setMyReferrals(refs || []);
+      setMyReferralCoupons(couponsData || []);
+    } catch (err: any) {
+      setReferralError(err?.message || "Could not load referral details.");
+    } finally {
+      setReferralLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!userId) return;
     supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle().then(({ data }) => {
@@ -140,6 +194,7 @@ const Account = () => {
     });
     void fetchAccountOrders();
     void fetchAddresses();
+    void fetchReferralSummary();
   }, [userId]);
 
   const fetchAddresses = async () => {
@@ -229,6 +284,7 @@ const Account = () => {
     { id: "subscriptions", label: "Subscriptions", icon: RefreshCw },
     { id: "wishlist", label: "Wishlist", icon: Heart },
     { id: "addresses", label: "Addresses", icon: MapPin },
+    { id: "referrals", label: "Refer & Earn", icon: Gift },
     { id: "security", label: "Security", icon: Lock },
   ];
 
@@ -584,6 +640,173 @@ const Account = () => {
                 )}
               </div>
             )}
+            {activeTab === "referrals" && (
+              <div className="space-y-5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h2 className="font-heading font-semibold text-lg text-foreground">Refer &amp; Earn 10% Off</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Earn a single-use 10% coupon (min order ₹499, valid 30 days) once a friend&apos;s first paid order is delivered.
+                    </p>
+                  </div>
+                  <Link to="/referral" className="text-xs font-semibold text-secondary hover:underline">
+                    Full Terms →
+                  </Link>
+                </div>
+
+                {referralLoading ? (
+                  <div className="p-8 text-center text-sm text-muted-foreground bg-muted rounded-xl">
+                    Loading referral details...
+                  </div>
+                ) : referralError ? (
+                  <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-sm text-destructive flex items-center justify-between gap-3">
+                    <span>{referralError}</span>
+                    <button
+                      type="button"
+                      onClick={fetchReferralSummary}
+                      className="px-3 py-1.5 text-xs font-semibold rounded bg-primary text-primary-foreground"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="bg-background border border-border rounded-xl p-5 space-y-3">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Your Referral Code &amp; Link</p>
+                      <div className="flex gap-2">
+                        <input
+                          readOnly
+                          aria-label="Your referral code"
+                          value={referralCode}
+                          className="flex-1 px-3 py-2 border border-border rounded-lg bg-muted/40 font-mono text-base font-bold tracking-widest"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(referralCode);
+                              setCopiedRefKey("code");
+                              toast({ title: "Referral code copied!" });
+                              setTimeout(() => setCopiedRefKey(null), 2000);
+                            } catch {
+                              toast({ title: "Referral code", description: referralCode });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-forest-light"
+                        >
+                          {copiedRefKey === "code" ? <Check size={14} /> : <Copy size={14} />}
+                          {copiedRefKey === "code" ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                      {referralCode && (
+                        <div className="flex items-center justify-between gap-2 text-xs bg-muted/40 px-3 py-2 rounded-lg border border-border">
+                          <span className="font-mono truncate">{`${window.location.origin}/auth?ref=${referralCode}`}</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const url = `${window.location.origin}/auth?ref=${referralCode}`;
+                              try {
+                                await navigator.clipboard.writeText(url);
+                                setCopiedRefKey("link");
+                                toast({ title: "Invite link copied!" });
+                                setTimeout(() => setCopiedRefKey(null), 2000);
+                              } catch {
+                                toast({ title: "Invite link", description: url });
+                              }
+                            }}
+                            className="text-secondary font-semibold hover:underline shrink-0"
+                          >
+                            {copiedRefKey === "link" ? "Copied!" : "Copy Link"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-background border border-border rounded-xl p-5 space-y-3">
+                      <h3 className="font-heading font-semibold text-sm text-foreground flex items-center gap-2">
+                        <Ticket size={16} className="text-secondary" /> Your 10% Reward Coupons ({myReferralCoupons.length})
+                      </h3>
+                      {myReferralCoupons.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          No reward coupons issued yet. Share your link — coupons unlock once your friend&apos;s first order is delivered.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {myReferralCoupons.map((c) => {
+                            const expiry = c.valid_to || c.valid_until;
+                            const minOrder = c.min_order_value ?? c.min_order_amount ?? 499;
+                            const isUsed = (c.used_count || 0) >= (c.max_uses ?? 1);
+                            const isExpired = expiry ? new Date(expiry) < new Date() : false;
+                            const isReady = c.is_active && !isUsed && !isExpired;
+                            return (
+                              <div key={c.id} className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-muted/20 text-xs flex-wrap">
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-sm text-foreground">{c.code}</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${isReady ? "bg-leaf/15 text-secondary" : "bg-muted text-muted-foreground"}`}>
+                                      {isUsed ? "Redeemed" : isExpired ? "Expired" : "Ready (10% Off)"}
+                                    </span>
+                                  </div>
+                                  <p className="text-muted-foreground mt-0.5">
+                                    Min order ₹{minOrder}
+                                    {expiry ? ` · Expires ${new Date(expiry).toLocaleDateString("en-IN")}` : ""}
+                                  </p>
+                                </div>
+                                {isReady && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(c.code);
+                                        toast({ title: `Coupon ${c.code} copied!` });
+                                      } catch {
+                                        toast({ title: c.code });
+                                      }
+                                    }}
+                                    className="px-3 py-1.5 rounded border border-border bg-background hover:bg-muted font-semibold"
+                                  >
+                                    Copy Code
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-background border border-border rounded-xl p-5 space-y-3">
+                      <h3 className="font-heading font-semibold text-sm text-foreground">
+                        Invited Friends ({myReferrals.length})
+                      </h3>
+                      {myReferrals.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No referrals yet. Share your link to start earning 10% off coupons!</p>
+                      ) : (
+                        <div className="divide-y divide-border">
+                          {myReferrals.map((r) => (
+                            <div key={r.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                              <div>
+                                <p className="font-medium text-foreground">{r.invited_label || "Invited Friend"}</p>
+                                <p className="text-muted-foreground">{new Date(r.created_at).toLocaleDateString("en-IN")}</p>
+                              </div>
+                              <div className="text-right">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${r.reward_given ? "bg-leaf/15 text-secondary" : "bg-muted text-muted-foreground"}`}>
+                                  {r.reward_given ? "Reward Issued" : (r.status || "pending").replace(/_/g, " ")}
+                                </span>
+                                {r.reward_coupon_code && (
+                                  <p className="font-mono text-[10px] text-secondary mt-0.5">{r.reward_coupon_code}</p>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {activeTab === "security" && (
               <div className="space-y-8">
                 {/* Change Password */}

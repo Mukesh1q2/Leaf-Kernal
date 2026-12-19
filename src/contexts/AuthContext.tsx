@@ -25,26 +25,42 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     let active = true;
+    let claimingCode: string | null = null;
     const tryClaimPendingReferral = async (nextUser: User) => {
       if (typeof window === "undefined") return;
+      // Wait until email is confirmed before claiming referral reward linkage
+      if (!nextUser.email_confirmed_at && nextUser.app_metadata?.provider === "email") {
+        return;
+      }
       const fromStorage =
         sessionStorage.getItem("lk_referral_code") || localStorage.getItem("lk_referral_code");
       const fromMeta =
         typeof nextUser.user_metadata?.pending_referral_code === "string"
           ? nextUser.user_metadata.pending_referral_code.trim().toUpperCase()
           : "";
-      const pendingCode = fromStorage || fromMeta;
-      if (pendingCode) {
-        sessionStorage.removeItem("lk_referral_code");
-        localStorage.removeItem("lk_referral_code");
-        try {
-          await supabase.rpc("claim_referral", { p_code: pendingCode });
+      const pendingCode = (fromStorage || fromMeta).trim().toUpperCase();
+      if (!pendingCode || claimingCode === `${nextUser.id}:${pendingCode}`) return;
+
+      claimingCode = `${nextUser.id}:${pendingCode}`;
+      try {
+        const { data, error } = await supabase.rpc("claim_referral", { p_code: pendingCode });
+        const result = (data || {}) as { success?: boolean; error?: string };
+        const isPermanentFailure =
+          !error &&
+          result.success === false &&
+          /already claimed|invalid referral|own referral|same email|not eligible/i.test(result.error || "");
+
+        if ((!error && result.success !== false) || isPermanentFailure) {
+          sessionStorage.removeItem("lk_referral_code");
+          localStorage.removeItem("lk_referral_code");
           if (fromMeta) {
             await supabase.auth.updateUser({ data: { pending_referral_code: null } });
           }
-        } catch {
-          // Ignore silently if already claimed or invalid
         }
+      } catch {
+        // Keep stored code so transient network failures can retry on next load
+      } finally {
+        claimingCode = null;
       }
     };
 
