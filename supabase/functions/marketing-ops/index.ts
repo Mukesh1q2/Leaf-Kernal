@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   emitServerSideConversion,
   getProviderCredentialSnapshots,
+  sha256Hex,
 } from "../_shared/marketing-conversions.ts";
 
 const ALLOWED_ORIGINS = [
@@ -210,16 +211,20 @@ serve(async (req) => {
 
         // Direct Events Manager CAPI tokens are scoped to POST /{dataset_id}/events,
         // NOT GET /{dataset_id} metadata reads. Send a zero-PII diagnostic test event instead.
+        const diagEventId = `lk_diag_${Date.now()}`;
         const diagBody: Record<string, unknown> = {
           data: [
             {
               event_name: "ViewContent",
               event_time: Math.floor(Date.now() / 1000),
-              event_id: `lk_diag_${Date.now()}`,
+              event_id: diagEventId,
               action_source: "website",
               event_source_url: "https://www.leafandkernel.com/",
-              user_data: {},
-              custom_data: { currency: "INR", value: 0 },
+              user_data: {
+                external_id: [await sha256Hex(diagEventId)],
+                client_user_agent: "LeafAndKernelDiagnostic/1.0",
+              },
+              custom_data: { currency: "INR", value: 1 },
             },
           ],
           test_event_code: metaTestCode || "TEST_DIAGNOSTIC",
@@ -239,9 +244,15 @@ serve(async (req) => {
         const metaData = await resp.json().catch(() => ({}));
         const ok = resp.ok && Number(metaData?.events_received || 0) >= 1;
         const status = ok ? "connected" : "error";
+        const errDetail = [
+          metaData?.error?.error_user_msg || metaData?.error?.message,
+          metaData?.error?.error_subcode ? `(subcode ${metaData.error.error_subcode})` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
         const errMsg = ok
           ? null
-          : metaData?.error?.message || `Meta CAPI returned HTTP ${resp.status}`;
+          : errDetail || `Meta CAPI returned HTTP ${resp.status}`;
 
         await supabase
           .from("marketing_integrations")

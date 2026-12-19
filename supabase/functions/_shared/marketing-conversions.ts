@@ -46,6 +46,14 @@ export interface ProviderCredentialSnapshot {
   configuredEnvKeys: string[];
 }
 
+export async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export function sanitizeConversionCustomData(input: Record<string, unknown>): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(input || {})) {
@@ -193,8 +201,12 @@ export async function emitServerSideConversion(params: {
             event_id: payload.eventId,
             action_source: "website",
             event_source_url: payload.sourceUrl || "https://www.leafandkernel.com/",
-            // Deliberately minimal user_data (never sending email/phone/address/quiz traits automatically)
-            user_data: {},
+            // Non-PII minimal user_data required by Meta CAPI for action_source="website"
+            // (hashed transaction ID only — never sends email/phone/address/quiz traits automatically)
+            user_data: {
+              external_id: [await sha256Hex(payload.orderId || payload.eventId)],
+              client_user_agent: "LeafAndKernelServer/1.0",
+            },
             custom_data: safeCustomData,
           },
         ],
