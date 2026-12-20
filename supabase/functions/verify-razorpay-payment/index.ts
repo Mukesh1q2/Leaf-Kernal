@@ -4,7 +4,7 @@ import {
   processOrderEmailNotifications,
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
-import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
+import { handleStockConflictAutoRefund, isStockConflictError } from "../_shared/razorpay-recovery.ts";
 import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
 import { emitServerSideConversion } from "../_shared/marketing-conversions.ts";
 
@@ -180,6 +180,24 @@ serve(async (req) => {
 
     if (confirmErr) {
       console.error("[VERIFY] Failed to transition order to confirmed:", confirmErr.message);
+      if (!isStockConflictError(confirmErr.message)) {
+        await notifyAdminStaffInApp({
+          supabase,
+          orderId: order_id,
+          type: "admin_alert",
+          title: `🚨 Paid Order Needs Manual Confirmation (#${order_id.slice(0, 8).toUpperCase()})`,
+          message: `Payment ${razorpay_payment_id} succeeded, but DB confirmation failed (NOT refunded): ${confirmErr.message}`,
+        });
+        return new Response(JSON.stringify({
+          success: false,
+          refund_initiated: false,
+          error: "Payment received, but order confirmation is temporarily delayed. Our team has been alerted — do NOT pay again.",
+        }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
       const recovery = await handleStockConflictAutoRefund({
         supabase,
         orderId: order_id,

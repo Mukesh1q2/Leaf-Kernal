@@ -332,12 +332,6 @@ const Account = () => {
                 <tab.icon size={18} /> {tab.label}
               </button>
             ))}
-            <Link
-              to="/referral"
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium text-foreground hover:bg-muted transition-colors"
-            >
-              <Gift size={18} className="text-secondary" /> Refer &amp; Earn (10% Off)
-            </Link>
             <button onClick={signOut} className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors">
               <LogOut size={18} /> Sign Out
             </button>
@@ -389,12 +383,13 @@ const Account = () => {
                       Share your personal invite link and unlock a 10% single-use coupon after your friend&apos;s first delivery.
                     </p>
                   </div>
-                  <Link
-                    to="/referral"
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("referrals")}
                     className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-forest-light transition-colors shrink-0"
                   >
-                    Open Referral Program
-                  </Link>
+                    Open Refer &amp; Earn
+                  </button>
                 </div>
               </div>
             )}

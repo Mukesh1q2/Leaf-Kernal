@@ -10,6 +10,15 @@ export interface StockConflictRecoveryResult {
 }
 
 /**
+ * Only genuine inventory/stock shortages should trigger an automatic refund.
+ * Arbitrary DB trigger, auth, or transient errors must NOT refund a valid paid order.
+ */
+export function isStockConflictError(message?: string | null): boolean {
+  if (!message) return false;
+  return /insufficient stock|out of stock|sold out|stock conflict|not enough stock/i.test(message);
+}
+
+/**
  * Automatically issues a full Razorpay refund and restores redeemed loyalty points
  * if payment succeeded after stock became unavailable before order confirmation.
  */
@@ -75,13 +84,24 @@ export async function handleStockConflictAutoRefund(params: {
   }
 
   if (refunded) {
-    await supabase
+    const { error: refundUpdateErr } = await supabase
       .from("orders")
       .update({
         status: "refunded",
         stripe_session_id: razorpayPaymentId,
+        refund_id: refundId || null,
+        refund_amount: Number(orderTotal) || 0,
+        refunded_at: new Date().toISOString(),
+        refund_reason: `Auto-refund: ${conflictReason}`.slice(0, 240),
       })
       .eq("id", orderId);
+
+    if (refundUpdateErr) {
+      console.error(
+        `[AUTO-REFUND] CRITICAL: Razorpay refund ${refundId} succeeded for order ${orderId}, but order status update failed:`,
+        refundUpdateErr.message
+      );
+    }
 
     if (userId && loyaltyPointsRedeemed && loyaltyPointsRedeemed > 0) {
       const { data: existingRefund } = await supabase

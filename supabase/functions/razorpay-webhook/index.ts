@@ -5,7 +5,7 @@ import {
   sendOrderLifecycleNotification,
   notifyAdminStaffInApp,
 } from "../_shared/order-notifications.ts";
-import { handleStockConflictAutoRefund } from "../_shared/razorpay-recovery.ts";
+import { handleStockConflictAutoRefund, isStockConflictError } from "../_shared/razorpay-recovery.ts";
 import { bookOrderOnBigship, getBigshipCredentialStatus } from "../_shared/bigship-client.ts";
 import { emitServerSideConversion } from "../_shared/marketing-conversions.ts";
 
@@ -133,6 +133,25 @@ serve(async (req) => {
 
       if (confirmErr) {
         console.error("[WEBHOOK] Order confirmation update failed:", confirmErr.message);
+        if (!isStockConflictError(confirmErr.message)) {
+          await notifyAdminStaffInApp({
+            supabase,
+            orderId: existingOrder.id,
+            type: "admin_alert",
+            title: `🚨 Paid Order Needs Manual Confirmation (#${existingOrder.id.slice(0, 8).toUpperCase()})`,
+            message: `Payment ${rzpPaymentId || "unknown"} succeeded, but DB confirmation failed (NOT refunded): ${confirmErr.message}`,
+          });
+          return new Response(JSON.stringify({
+            received: true,
+            processed: false,
+            refund_initiated: false,
+            error: confirmErr.message,
+          }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
         const recovery = await handleStockConflictAutoRefund({
           supabase,
           orderId: existingOrder.id,
