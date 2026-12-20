@@ -14,6 +14,7 @@ import { useCmsAuth } from "@/components/admin/AdminLayout";
 import { Link } from "react-router-dom";
 import { clearStoreSettingsCache } from "@/hooks/useStoreSettings";
 import { logAdminActivity } from "@/lib/adminActivityLog";
+import { resolveHeroQuizCta, validateHeroQuizCtaInput } from "@/lib/heroCta";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -108,6 +109,23 @@ const AdminSettings = () => {
       toast({
         title: "Invalid GSTIN format",
         description: "Expected 15-character Indian GSTIN (e.g. 07AANFL1400G1ZO).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const heroQuizEnabled = settings.hero_quiz_cta_enabled !== "false";
+    const globalQuizEnabled = settings.quiz_enabled !== "false";
+    const heroQuizValidation = validateHeroQuizCtaInput(
+      heroQuizEnabled,
+      settings.hero_quiz_cta_label ?? "✨ Take the 60s Quiz",
+      settings.hero_quiz_cta_link ?? "/quiz",
+      globalQuizEnabled
+    );
+    if (!heroQuizValidation.valid) {
+      toast({
+        title: "Invalid Hero Quiz CTA",
+        description: heroQuizValidation.error,
         variant: "destructive",
       });
       return;
@@ -277,6 +295,70 @@ const AdminSettings = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div><Label>Hero CTA Button Text</Label><Input value={settings.hero_cta_text || ""} onChange={(e) => update("hero_cta_text", e.target.value)} placeholder="Shop Superfoods" /></div>
                 <div><Label>Hero CTA Button Link</Label><Input value={settings.hero_cta_link || ""} onChange={(e) => update("hero_cta_link", e.target.value)} placeholder="/shop" /></div>
+              </div>
+              <div className="pt-3 border-t space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <Label className="text-sm font-medium">Secondary Hero Quiz CTA (applies to both active banners &amp; fallback hero)</Label>
+                    <p className="text-xs text-muted-foreground">Automatically hidden whenever the global Wellness Quiz toggle is disabled.</p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-medium">
+                    <Switch
+                      checked={settings.hero_quiz_cta_enabled !== "false"}
+                      onCheckedChange={(v) => update("hero_quiz_cta_enabled", v ? "true" : "false")}
+                    />
+                    {settings.hero_quiz_cta_enabled !== "false" ? "Enabled" : "Hidden"}
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <Label>Quiz CTA Label</Label>
+                    <Input
+                      value={settings.hero_quiz_cta_label ?? "✨ Take the 60s Quiz"}
+                      onChange={(e) => update("hero_quiz_cta_label", e.target.value)}
+                      placeholder="✨ Take the 60s Quiz"
+                    />
+                  </div>
+                  <div>
+                    <Label>Quiz CTA Destination</Label>
+                    <Input
+                      value={settings.hero_quiz_cta_link ?? "/quiz"}
+                      onChange={(e) => update("hero_quiz_cta_link", e.target.value)}
+                      placeholder="/quiz"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                </div>
+                {(() => {
+                  const previewCta = resolveHeroQuizCta({
+                    quiz_enabled: settings.quiz_enabled !== "false",
+                    hero_quiz_cta_enabled: settings.hero_quiz_cta_enabled !== "false",
+                    hero_quiz_cta_label: settings.hero_quiz_cta_label ?? "✨ Take the 60s Quiz",
+                    hero_quiz_cta_link: settings.hero_quiz_cta_link ?? "/quiz",
+                  });
+                  return (
+                    <div className="rounded-lg border border-border bg-primary/95 px-4 py-3 text-xs text-primary-foreground flex flex-wrap items-center gap-3">
+                      <span className="opacity-75 uppercase tracking-wider text-[10px] font-semibold">Live Hero CTA Preview:</span>
+                      <span className="inline-flex items-center px-3 py-1.5 rounded bg-secondary text-secondary-foreground font-semibold">
+                        {settings.hero_cta_text || "Shop Superfoods"}
+                      </span>
+                      {previewCta ? (
+                        <span className="inline-flex items-center px-3 py-1.5 rounded bg-gold text-primary font-semibold">
+                          {previewCta.label}
+                          <span className="ml-1.5 font-mono text-[10px] opacity-75">({previewCta.href})</span>
+                        </span>
+                      ) : (
+                        <span className="text-amber-200 italic">
+                          {settings.quiz_enabled === "false"
+                            ? "Hidden — global Wellness Quiz toggle is OFF"
+                            : settings.hero_quiz_cta_enabled === "false"
+                              ? "Hidden — secondary Quiz CTA is toggled OFF"
+                              : "Hidden — enter a valid label and link"}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <div><Label>Quality Commitment Motto</Label><Textarea value={settings.quality_statement || ""} onChange={(e) => update("quality_statement", e.target.value)} rows={2} placeholder="Pure green goodness and authentic Ayurvedic superfoods..." /></div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">

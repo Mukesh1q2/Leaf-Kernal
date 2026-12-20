@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronRight,
   Loader2,
   Package,
@@ -18,6 +19,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useCart } from "@/contexts/CartContext";
 import { useToast } from "@/hooks/use-toast";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
+import { deriveBundleContent } from "@/lib/bundleContent";
 
 interface BundleDetailItem {
   id: string;
@@ -38,6 +40,7 @@ interface BundleDetailRecord {
   id: string;
   name: string;
   slug: string;
+  short_summary?: string | null;
   description: string | null;
   bundle_price: number;
   is_active: boolean;
@@ -59,6 +62,7 @@ const BundleDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
 
   const loadBundle = useCallback(async () => {
     if (!slug) {
@@ -252,12 +256,13 @@ const BundleDetail = () => {
   const heroImg = bundle.image_url || bundle.items[0]?.product?.image_url || null;
   const heroSlug = bundle.items[0]?.product?.slug || bundle.slug;
   const unpurchasable = bundle.hasUnavailableItem || bundle.outOfStock;
+  const contentLayout = deriveBundleContent(bundle);
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <SEOHead
         title={`${bundle.name} | Combos & Bundles`}
-        description={bundle.description || `Save on ${bundle.name} at ${settings.store_name}.`}
+        description={contentLayout.summary}
         image={heroImg || undefined}
         canonicalUrl={`https://www.leafandkernel.com/bundles/${bundle.slug}`}
       />
@@ -299,11 +304,9 @@ const BundleDetail = () => {
               <h1 className="text-3xl md:text-4xl font-heading font-bold text-foreground mt-1">
                 {bundle.name}
               </h1>
-              {bundle.description && (
-                <p className="text-muted-foreground mt-3 leading-relaxed whitespace-pre-line">
-                  {bundle.description}
-                </p>
-              )}
+              <p className="text-muted-foreground mt-3 leading-relaxed">
+                {contentLayout.summary}
+              </p>
             </div>
 
             <div className="flex items-baseline gap-3">
@@ -392,6 +395,35 @@ const BundleDetail = () => {
             </p>
           </div>
         </div>
+
+        {contentLayout.hasLongDescription && contentLayout.longDescription && (
+          <section className="mt-10 border border-border rounded-2xl bg-card overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={detailsExpanded}
+              aria-controls="bundle-more-details-panel"
+              onClick={() => setDetailsExpanded((prev) => !prev)}
+              className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-muted/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary focus-visible:ring-inset"
+            >
+              <span className="font-heading font-semibold text-base text-foreground">
+                More about this combo
+              </span>
+              <ChevronDown
+                size={18}
+                aria-hidden="true"
+                className={`text-muted-foreground transition-transform ${detailsExpanded ? "rotate-180" : ""}`}
+              />
+            </button>
+            {detailsExpanded && (
+              <div
+                id="bundle-more-details-panel"
+                className="px-6 pb-6 pt-2 border-t border-border/60 text-sm text-muted-foreground leading-relaxed whitespace-pre-line max-w-3xl"
+              >
+                {contentLayout.longDescription}
+              </div>
+            )}
+          </section>
+        )}
       </main>
       <Footer />
     </div>

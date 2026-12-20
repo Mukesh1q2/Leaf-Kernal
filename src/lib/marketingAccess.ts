@@ -77,13 +77,17 @@ export interface ProductReferenceReport {
   name: string;
   slug: string;
   is_active: boolean;
+  is_archived?: boolean;
   stock_quantity: number;
   references: {
     order_items: number;
+    order_items_total?: number;
     bundle_items: number;
     product_reviews: number;
+    reviews?: number;
     subscriptions: number;
     marketing_campaigns: number;
+    stock_movements?: number;
     inventory_movements: number;
   };
   can_permanent_delete: boolean;

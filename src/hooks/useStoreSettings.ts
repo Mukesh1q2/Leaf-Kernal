@@ -26,6 +26,9 @@ export interface StoreSettings {
   hero_subtitle: string;
   hero_cta_text: string;
   hero_cta_link: string;
+  hero_quiz_cta_enabled: boolean;
+  hero_quiz_cta_label: string;
+  hero_quiz_cta_link: string;
   quality_statement: string;
   stat_plant_based: string;
   stat_heritage: string;
@@ -90,6 +93,9 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   hero_subtitle: "Rooted in ancient Ayurvedic wisdom, crafted with care for your everyday wellness journey.",
   hero_cta_text: "Shop Superfoods",
   hero_cta_link: "/shop",
+  hero_quiz_cta_enabled: true,
+  hero_quiz_cta_label: "✨ Take the 60s Quiz",
+  hero_quiz_cta_link: "/quiz",
   quality_statement: "Pure green goodness and authentic Ayurvedic superfoods, crafted with complete integrity for your everyday wellness.",
   stat_plant_based: "100%",
   stat_heritage: "Pure",
@@ -146,6 +152,10 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
     hero_subtitle: map.hero_subtitle || DEFAULT_STORE_SETTINGS.hero_subtitle,
     hero_cta_text: map.hero_cta_text || DEFAULT_STORE_SETTINGS.hero_cta_text,
     hero_cta_link: map.hero_cta_link || DEFAULT_STORE_SETTINGS.hero_cta_link,
+    hero_quiz_cta_enabled:
+      map.hero_quiz_cta_enabled !== undefined ? map.hero_quiz_cta_enabled !== "false" : true,
+    hero_quiz_cta_label: map.hero_quiz_cta_label || DEFAULT_STORE_SETTINGS.hero_quiz_cta_label,
+    hero_quiz_cta_link: map.hero_quiz_cta_link || DEFAULT_STORE_SETTINGS.hero_quiz_cta_link,
     quality_statement: map.quality_statement || DEFAULT_STORE_SETTINGS.quality_statement,
     stat_plant_based: map.stat_plant_based || DEFAULT_STORE_SETTINGS.stat_plant_based,
     stat_heritage: map.stat_heritage || DEFAULT_STORE_SETTINGS.stat_heritage,

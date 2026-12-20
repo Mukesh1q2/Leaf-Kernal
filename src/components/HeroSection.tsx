@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { isValidNavigationUrl } from "@/lib/navigation";
 import { filterLiveHeroBanners } from "@/lib/bannerStatus";
+import { resolveHeroQuizCta } from "@/lib/heroCta";
 import heroImg from "@/assets/hero-superfoods.jpg";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -22,6 +23,7 @@ interface HeroBanner {
 
 const HeroSection = () => {
   const { settings } = useStoreSettings();
+  const secondaryQuizCta = resolveHeroQuizCta(settings);
   const [heroBanners, setHeroBanners] = useState<HeroBanner[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -154,12 +156,24 @@ const HeroSection = () => {
                   {banner.cta_text || "Shop Now"}
                 </Link>
               )}
-              <Link
-                to="/quiz"
-                className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
-              >
-                ✨ Take the 60s Quiz
-              </Link>
+              {secondaryQuizCta &&
+                (secondaryQuizCta.isExternal ? (
+                  <a
+                    href={secondaryQuizCta.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                  >
+                    {secondaryQuizCta.label}
+                  </a>
+                ) : (
+                  <Link
+                    to={secondaryQuizCta.href}
+                    className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                  >
+                    {secondaryQuizCta.label}
+                  </Link>
+                ))}
             </div>
           </motion.div>
         </div>
@@ -233,12 +247,24 @@ const HeroSection = () => {
             >
               Combos &amp; Bundles
             </Link>
-            <Link
-              to="/quiz"
-              className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
-            >
-              ✨ Take the 60s Quiz
-            </Link>
+            {secondaryQuizCta &&
+              (secondaryQuizCta.isExternal ? (
+                <a
+                  href={secondaryQuizCta.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                >
+                  {secondaryQuizCta.label}
+                </a>
+              ) : (
+                <Link
+                  to={secondaryQuizCta.href}
+                  className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                >
+                  {secondaryQuizCta.label}
+                </Link>
+              ))}
           </div>
         </motion.div>
       </div>

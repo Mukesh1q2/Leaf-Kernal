@@ -26,6 +26,7 @@ const AdminBundles = () => {
   const [form, setForm] = useState({
     name: "",
     slug: "",
+    short_summary: "",
     description: "",
     image_url: "",
     bundle_price: "",
@@ -73,6 +74,7 @@ const AdminBundles = () => {
     setForm({
       name: "",
       slug: "",
+      short_summary: "",
       description: "",
       image_url: "",
       bundle_price: "",
@@ -92,6 +94,7 @@ const AdminBundles = () => {
     setForm({
       name: bundle.name,
       slug: bundle.slug,
+      short_summary: bundle.short_summary || "",
       description: bundle.description || "",
       image_url: bundle.image_url || "",
       bundle_price: String(bundle.bundle_price),
@@ -166,6 +169,7 @@ const AdminBundles = () => {
         p_length_cm: Math.max(1, Number(form.length_cm) || 22),
         p_width_cm: Math.max(1, Number(form.width_cm) || 15),
         p_height_cm: Math.max(1, Number(form.height_cm) || 15),
+        p_short_summary: form.short_summary?.trim() || null,
       });
 
       if (rpcError) {
@@ -286,7 +290,19 @@ const AdminBundles = () => {
           <div className="space-y-4">
             <div><Label>Name</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Immunity Booster Combo" /></div>
             <div><Label>Slug</Label><Input value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} placeholder="immunity-booster-combo" /></div>
-            <div><Label>Description</Label><Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} rows={2} /></div>
+            <div>
+              <Label>Short Summary (shown in bundle intro)</Label>
+              <Input
+                value={form.short_summary}
+                onChange={e => setForm({ ...form, short_summary: e.target.value })}
+                maxLength={180}
+                placeholder="One-line highlight of what this combo offers..."
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {form.short_summary.length}/180 chars. Leave blank to auto-derive a short intro from the full description.
+              </p>
+            </div>
+            <div><Label>Full Description (shown in expandable details section)</Label><Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} rows={4} /></div>
             <div>
               <Label>Bundle Cover Image</Label>
               <ImageUpload

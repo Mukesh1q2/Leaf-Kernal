@@ -928,6 +928,7 @@ export type Database = {
           length_cm: number
           name: string
           original_total: number
+          short_summary: string | null
           slug: string
           updated_at: string | null
           weight_grams: number
@@ -945,6 +946,7 @@ export type Database = {
           length_cm?: number
           name: string
           original_total?: number
+          short_summary?: string | null
           slug: string
           updated_at?: string | null
           weight_grams?: number
@@ -962,6 +964,7 @@ export type Database = {
           length_cm?: number
           name?: string
           original_total?: number
+          short_summary?: string | null
           slug?: string
           updated_at?: string | null
           weight_grams?: number

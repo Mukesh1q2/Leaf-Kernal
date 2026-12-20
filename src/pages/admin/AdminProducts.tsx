@@ -38,6 +38,9 @@ interface Product {
   image_url: string | null;
   is_active: boolean | null;
   is_featured: boolean | null;
+  is_archived?: boolean | null;
+  archived_at?: string | null;
+  archive_reason?: string | null;
   stock_quantity: number | null;
   short_description: string | null;
   description: string | null;
@@ -395,32 +398,64 @@ const AdminProducts = () => {
 
       let report: ProductReferenceReport;
       if (!rpcErr && rpcReport) {
-        report = rpcReport as ProductReferenceReport;
+        const rawRefs = (rpcReport as any).references || {};
+        const orderCount = Number(rawRefs.order_items_total ?? rawRefs.order_items ?? 0);
+        const reviewCount = Number(rawRefs.reviews ?? rawRefs.product_reviews ?? 0);
+        const movementCount = Number(rawRefs.stock_movements ?? rawRefs.inventory_movements ?? 0);
+        report = {
+          product_id: (rpcReport as any).product?.id || product.id,
+          name: (rpcReport as any).product?.name || product.name,
+          slug: (rpcReport as any).product?.slug || product.slug,
+          is_active: Boolean((rpcReport as any).product?.is_active ?? product.is_active),
+          is_archived: Boolean((rpcReport as any).product?.is_archived ?? product.is_archived),
+          stock_quantity: Number((rpcReport as any).product?.stock_quantity ?? product.stock_quantity ?? 0),
+          references: {
+            order_items: orderCount,
+            order_items_total: orderCount,
+            bundle_items: Number(rawRefs.bundle_items ?? 0),
+            product_reviews: reviewCount,
+            reviews: reviewCount,
+            subscriptions: Number(rawRefs.subscriptions ?? 0),
+            marketing_campaigns: Number(rawRefs.marketing_campaigns ?? 0),
+            stock_movements: movementCount,
+            inventory_movements: movementCount,
+          },
+          can_permanent_delete: Boolean((rpcReport as any).can_permanent_delete),
+          blocking_reason: (rpcReport as any).blocking_reason || null,
+        };
       } else {
-        // Fallback count when migration hasn't been applied yet
-        const [{ count: oi }, { count: bi }, { count: pr }] = await Promise.all([
-          supabase.from("order_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
-          supabase.from("bundle_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
-          supabase.from("product_reviews").select("*", { count: "exact", head: true }).eq("product_id", product.id),
-        ]);
-        const hasRefs = (oi || 0) > 0 || (bi || 0) > 0 || (pr || 0) > 0;
+        // Fallback count using canonical tables (reviews & stock_movements)
+        const [{ count: oi }, { count: bi }, { count: pr }, { count: sm }, { count: sub }, { count: mc }] =
+          await Promise.all([
+            supabase.from("order_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+            supabase.from("bundle_items").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+            supabase.from("reviews").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+            supabase.from("stock_movements").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+            supabase.from("subscriptions").select("*", { count: "exact", head: true }).eq("product_id", product.id),
+            (supabase.from("marketing_campaigns" as any) as any).select("*", { count: "exact", head: true }).eq("product_id", product.id),
+          ]);
+        const hasRefs = (oi || 0) > 0 || (bi || 0) > 0 || (pr || 0) > 0 || (sm || 0) > 0 || (sub || 0) > 0 || (mc || 0) > 0;
         report = {
           product_id: product.id,
           name: product.name,
           slug: product.slug,
           is_active: Boolean(product.is_active),
+          is_archived: Boolean(product.is_archived),
           stock_quantity: Number(product.stock_quantity ?? 0),
           references: {
             order_items: oi || 0,
+            order_items_total: oi || 0,
             bundle_items: bi || 0,
             product_reviews: pr || 0,
-            subscriptions: 0,
-            marketing_campaigns: 0,
-            inventory_movements: 0,
+            reviews: pr || 0,
+            subscriptions: sub || 0,
+            marketing_campaigns: mc || 0,
+            stock_movements: sm || 0,
+            inventory_movements: sm || 0,
           },
           can_permanent_delete: !hasRefs,
           blocking_reason: hasRefs
-            ? "Referenced by existing orders, bundles, or reviews. Permanent delete is blocked; use Safe Deactivate / Archive."
+            ? "Referenced by existing orders, bundles, reviews, subscriptions, campaigns, or immutable stock movements. Permanent delete is blocked; use Safe Archive / Deactivate."
             : null,
         };
       }
@@ -541,7 +576,7 @@ const AdminProducts = () => {
         p.price,
         p.original_price ?? "",
         p.stock_quantity ?? 0,
-        p.is_active ? "Active" : "Draft",
+        p.is_archived ? "Archived" : p.is_active ? "Active" : "Draft",
         categories.find((c) => c.id === p.category_id)?.name || "",
       ])
     );
@@ -556,9 +591,10 @@ const AdminProducts = () => {
 
   let filtered = products;
   if (search) filtered = filtered.filter(p => p.name.toLowerCase().includes(search.toLowerCase()) || p.slug.includes(search.toLowerCase()));
-  if (statusFilter === "active") filtered = filtered.filter(p => p.is_active);
-  if (statusFilter === "draft") filtered = filtered.filter(p => !p.is_active);
-  if (statusFilter === "low") filtered = filtered.filter(p => (p.stock_quantity || 0) < 10);
+  if (statusFilter === "active") filtered = filtered.filter(p => p.is_active && !p.is_archived);
+  if (statusFilter === "draft") filtered = filtered.filter(p => !p.is_active && !p.is_archived);
+  if (statusFilter === "archived") filtered = filtered.filter(p => Boolean(p.is_archived));
+  if (statusFilter === "low") filtered = filtered.filter(p => !p.is_archived && (p.stock_quantity || 0) < 10);
 
   const pagedProducts = filtered.slice(page * PRODUCTS_PAGE_SIZE, (page + 1) * PRODUCTS_PAGE_SIZE);
 
@@ -597,6 +633,7 @@ const AdminProducts = () => {
             <SelectItem value="all">All Products</SelectItem>
             <SelectItem value="active">Active</SelectItem>
             <SelectItem value="draft">Draft</SelectItem>
+            <SelectItem value="archived">Archived</SelectItem>
             <SelectItem value="low">Low Stock</SelectItem>
           </SelectContent>
         </Select>
@@ -681,9 +718,18 @@ const AdminProducts = () => {
                     </TableCell>
                     <TableCell>{p.stock_quantity}</TableCell>
                     <TableCell>
-                      <span className={`text-xs font-medium px-2 py-1 rounded-full ${p.is_active ? "bg-green-100 text-green-800" : "bg-muted text-muted-foreground"}`}>
-                        {p.is_active ? "Active" : "Draft"}
-                      </span>
+                      {p.is_archived ? (
+                        <span
+                          className="text-xs font-medium px-2 py-1 rounded-full bg-amber-100 text-amber-900"
+                          title={p.archive_reason ? `Archived: ${p.archive_reason}` : "Archived (history preserved)"}
+                        >
+                          Archived
+                        </span>
+                      ) : (
+                        <span className={`text-xs font-medium px-2 py-1 rounded-full ${p.is_active ? "bg-green-100 text-green-800" : "bg-muted text-muted-foreground"}`}>
+                          {p.is_active ? "Active" : "Draft"}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell><span className={`text-xs font-medium px-2 py-1 rounded-full ${ss.cls}`}>{ss.label}</span></TableCell>
                     <TableCell className="text-right">
@@ -1000,7 +1046,7 @@ const AdminProducts = () => {
                 <span className="font-mono text-muted-foreground">Stock: {deleteDialog.product.stock_quantity ?? 0}</span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="p-2 rounded border text-center">
                   <span className="block text-muted-foreground">Orders</span>
                   <span className="text-sm font-bold">{deleteDialog.report.references.order_items}</span>
@@ -1008,6 +1054,10 @@ const AdminProducts = () => {
                 <div className="p-2 rounded border text-center">
                   <span className="block text-muted-foreground">Bundles</span>
                   <span className="text-sm font-bold">{deleteDialog.report.references.bundle_items}</span>
+                </div>
+                <div className="p-2 rounded border text-center">
+                  <span className="block text-muted-foreground">Stock Ledger</span>
+                  <span className="text-sm font-bold">{deleteDialog.report.references.stock_movements ?? deleteDialog.report.references.inventory_movements}</span>
                 </div>
                 <div className="p-2 rounded border text-center">
                   <span className="block text-muted-foreground">Reviews / Other</span>
