@@ -189,14 +189,18 @@ export type Database = {
           cta_text: string | null
           desktop_focal_x: number
           desktop_focal_y: number
+          display_mode: string
           ends_at: string | null
           id: string
+          image_fit: string
           image_url: string | null
           is_active: boolean | null
           mobile_focal_x: number
           mobile_focal_y: number
           mobile_image_url: string | null
+          overlay_strength: string
           position: string | null
+          show_overlay_text: boolean
           sort_order: number | null
           starts_at: string | null
           subtitle: string | null
@@ -213,14 +217,18 @@ export type Database = {
           cta_text?: string | null
           desktop_focal_x?: number
           desktop_focal_y?: number
+          display_mode?: string
           ends_at?: string | null
           id?: string
+          image_fit?: string
           image_url?: string | null
           is_active?: boolean | null
           mobile_focal_x?: number
           mobile_focal_y?: number
           mobile_image_url?: string | null
+          overlay_strength?: string
           position?: string | null
+          show_overlay_text?: boolean
           sort_order?: number | null
           starts_at?: string | null
           subtitle?: string | null
@@ -237,14 +245,18 @@ export type Database = {
           cta_text?: string | null
           desktop_focal_x?: number
           desktop_focal_y?: number
+          display_mode?: string
           ends_at?: string | null
           id?: string
+          image_fit?: string
           image_url?: string | null
           is_active?: boolean | null
           mobile_focal_x?: number
           mobile_focal_y?: number
           mobile_image_url?: string | null
+          overlay_strength?: string
           position?: string | null
+          show_overlay_text?: boolean
           sort_order?: number | null
           starts_at?: string | null
           subtitle?: string | null

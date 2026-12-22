@@ -6,6 +6,10 @@ import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { isValidNavigationUrl } from "@/lib/navigation";
 import {
   filterLiveHeroBanners,
+  getHeroOverlayGradient,
+  normalizeBannerDisplayMode,
+  normalizeBannerImageFit,
+  normalizeOverlayStrength,
   resolveBannerImageForDevice,
   shouldAutoplayHeroCarousel,
   type BannerDevice,
@@ -27,6 +31,10 @@ interface HeroBanner {
   tablet_focal_y?: number | null;
   mobile_focal_x?: number | null;
   mobile_focal_y?: number | null;
+  display_mode?: string | null;
+  image_fit?: string | null;
+  show_overlay_text?: boolean | null;
+  overlay_strength?: string | null;
   cta_text: string | null;
   cta_link: string | null;
   bg_color: string | null;
@@ -129,12 +137,120 @@ const HeroSection = () => {
     const isExternalCta = /^https?:\/\//i.test(ctaTarget);
     const hasCarousel = heroBanners.length > 1;
     const tint = banner.bg_color || "#1A4D2E";
+    const displayMode = normalizeBannerDisplayMode(banner.display_mode);
+    const isArtworkMode = displayMode === "artwork";
+    const imageFit = isArtworkMode ? "contain" : normalizeBannerImageFit(banner.image_fit);
+    const showOverlayText = isArtworkMode ? false : banner.show_overlay_text !== false;
+    const overlayStrength = isArtworkMode ? "none" : normalizeOverlayStrength(banner.overlay_strength);
+    const overlayBg = getHeroOverlayGradient(viewportDevice, tint, overlayStrength);
+
+    // Full Artwork Poster mode: preserves the entire pre-designed graphic with ZERO cropping or duplicate overlay text
+    if (isArtworkMode) {
+      const artworkImg = (
+        <img
+          src={bgImage}
+          alt={banner.title}
+          className="w-full h-auto max-h-[85vh] object-contain mx-auto block"
+        />
+      );
+
+      return (
+        <section
+          aria-roledescription={hasCarousel ? "carousel" : undefined}
+          aria-label={hasCarousel ? "Featured promotions" : banner.title}
+          className="relative overflow-hidden bg-primary w-full"
+          style={{ backgroundColor: tint }}
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onFocusCapture={() => setPaused(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setPaused(false);
+            }
+          }}
+        >
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${banner.id}-${viewportDevice}`}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.45 }}
+              className="w-full"
+            >
+              {isExternalCta ? (
+                <a
+                  href={ctaTarget}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={banner.title}
+                  className="block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary focus-visible:ring-inset"
+                >
+                  {artworkImg}
+                </a>
+              ) : (
+                <Link
+                  to={ctaTarget}
+                  aria-label={banner.title}
+                  className="block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary focus-visible:ring-inset"
+                >
+                  {artworkImg}
+                </Link>
+              )}
+            </motion.div>
+          </AnimatePresence>
+
+          {hasCarousel && (
+            <div
+              role="group"
+              aria-label="Slide controls"
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/45 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-[92vw]"
+            >
+              <button
+                type="button"
+                onClick={() => setCurrentIndex((prev) => (prev - 1 + heroBanners.length) % heroBanners.length)}
+                className="text-white hover:text-secondary p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                aria-label="Previous banner"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <div className="flex items-center gap-1.5 overflow-x-auto max-w-[55vw]">
+                {heroBanners.map((b, idx) => (
+                  <button
+                    type="button"
+                    key={b.id}
+                    onClick={() => setCurrentIndex(idx)}
+                    aria-current={idx === safeIndex ? "true" : undefined}
+                    aria-label={`Go to slide ${idx + 1} of ${heroBanners.length}: ${b.title}`}
+                    className={`h-2 rounded-full transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${
+                      idx === safeIndex ? "w-6 bg-secondary" : "w-2 bg-white/55 hover:bg-white/80"
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="text-[11px] font-mono text-white/85 px-1 hidden sm:inline" aria-live="polite">
+                {safeIndex + 1}/{heroBanners.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCurrentIndex((prev) => (prev + 1) % heroBanners.length)}
+                className="text-white hover:text-secondary p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                aria-label="Next banner"
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </section>
+      );
+    }
 
     return (
       <section
         aria-roledescription={hasCarousel ? "carousel" : undefined}
         aria-label={hasCarousel ? "Featured promotions" : banner.title}
         className="relative overflow-hidden min-h-[440px] sm:min-h-[480px] lg:min-h-[520px] max-h-[85vh] flex items-end sm:items-center bg-primary"
+        style={{ backgroundColor: tint }}
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
         onFocusCapture={() => setPaused(true)}
@@ -157,25 +273,20 @@ const HeroSection = () => {
               src={bgImage}
               alt={banner.title}
               style={{ objectPosition: resolvedMedia.objectPosition }}
-              className="w-full h-full object-cover"
+              className={`w-full h-full ${imageFit === "contain" ? "object-contain" : "object-cover"}`}
             />
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  viewportDevice === "mobile"
-                    ? `linear-gradient(0deg, ${tint}e6 0%, ${tint}b3 55%, ${tint}33 100%)`
-                    : `linear-gradient(90deg, ${tint}d6 0%, ${tint}88 55%, transparent 100%)`,
-              }}
-            />
+            {overlayBg !== "none" && (
+              <div className="absolute inset-0" style={{ background: overlayBg }} />
+            )}
           </motion.div>
         </AnimatePresence>
 
-        <div
-          className={`container relative z-10 py-12 sm:py-16 md:py-20 lg:py-24 ${
-            hasCarousel ? "pb-20 sm:pb-24" : ""
-          }`}
-        >
+        {showOverlayText && (
+          <div
+            className={`container relative z-10 py-12 sm:py-16 md:py-20 lg:py-24 ${
+              hasCarousel ? "pb-20 sm:pb-24" : ""
+            }`}
+          >
           <motion.div
             key={`content-${banner.id}`}
             initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
@@ -233,6 +344,7 @@ const HeroSection = () => {
             </div>
           </motion.div>
         </div>
+        )}
 
         {hasCarousel && (
           <div

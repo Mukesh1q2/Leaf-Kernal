@@ -6,6 +6,10 @@ import {
   filterLiveHeroBanners,
   formatObjectPosition,
   getBannerStatusDetails,
+  getHeroOverlayGradient,
+  normalizeBannerDisplayMode,
+  normalizeBannerImageFit,
+  normalizeOverlayStrength,
   resolveBannerImageForDevice,
   shouldAutoplayHeroCarousel,
   validateHeroCarouselInterval,
@@ -216,6 +220,29 @@ describe("Responsive Hero Banners & Carousel Controls", () => {
       expect(sql).toContain("ADD COLUMN IF NOT EXISTS mobile_image_url text");
       expect(sql).toContain("save_hero_carousel_settings");
       expect(sql).not.toContain("DROP POLICY");
+    });
+
+    it("supports artwork mode, image_fit, show_overlay_text, and overlay_strength controls", () => {
+      expect(normalizeBannerDisplayMode("artwork")).toBe("artwork");
+      expect(normalizeBannerDisplayMode("unknown")).toBe("photo_overlay");
+      expect(normalizeBannerImageFit("contain")).toBe("contain");
+      expect(normalizeBannerImageFit(null)).toBe("cover");
+      expect(normalizeOverlayStrength("none")).toBe("none");
+      expect(normalizeOverlayStrength("light")).toBe("light");
+      expect(normalizeOverlayStrength("dark")).toBe("dark");
+      expect(normalizeOverlayStrength(undefined)).toBe("medium");
+
+      expect(getHeroOverlayGradient("desktop", "#1A4D2E", "none")).toBe("none");
+      expect(getHeroOverlayGradient("mobile", "#1A4D2E", "medium")).toContain("0deg");
+      expect(getHeroOverlayGradient("desktop", "#1A4D2E", "dark")).toContain("90deg");
+
+      const hero = readRepoFile("src/components/HeroSection.tsx");
+      const admin = readRepoFile("src/pages/admin/AdminBanners.tsx");
+      expect(hero).toContain("isArtworkMode");
+      expect(hero).toContain("object-contain mx-auto block");
+      expect(admin).toContain("Full Artwork Poster");
+      expect(admin).toContain("overlay_strength");
+      expect(admin).toContain("show_overlay_text");
     });
   });
 });

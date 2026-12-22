@@ -46,10 +46,17 @@ import {
   filterLiveHeroBanners,
   getBannerEffectiveStatus,
   getBannerStatusDetails,
+  getHeroOverlayGradient,
+  normalizeBannerDisplayMode,
+  normalizeBannerImageFit,
+  normalizeOverlayStrength,
   resolveBannerImageForDevice,
   validateHeroCarouselInterval,
   type BannerDevice,
+  type BannerDisplayMode,
   type BannerEffectiveStatus,
+  type BannerImageFit,
+  type BannerOverlayStrength,
 } from "@/lib/bannerStatus";
 
 const emptyForm = {
@@ -64,6 +71,10 @@ const emptyForm = {
   tablet_focal_y: 50,
   mobile_focal_x: 50,
   mobile_focal_y: 50,
+  display_mode: "photo_overlay" as BannerDisplayMode,
+  image_fit: "cover" as BannerImageFit,
+  show_overlay_text: true,
+  overlay_strength: "medium" as BannerOverlayStrength,
   cta_text: "Shop Now",
   cta_link: "/shop",
   bg_color: "#1A4D2E",
@@ -110,6 +121,10 @@ interface HeroPreviewCanvasProps {
   bgColor?: string | null;
   mediaUrl: string;
   objectPosition: string;
+  displayMode?: BannerDisplayMode;
+  imageFit?: BannerImageFit;
+  showOverlayText?: boolean;
+  overlayStrength?: BannerOverlayStrength;
   quizCtaLabel?: string | null;
   isFallbackHero?: boolean;
   sourceLabel?: string;
@@ -123,56 +138,86 @@ const HeroPreviewCanvas = ({
   bgColor,
   mediaUrl,
   objectPosition,
+  displayMode = "photo_overlay",
+  imageFit = "cover",
+  showOverlayText = true,
+  overlayStrength = "medium",
   quizCtaLabel,
   isFallbackHero,
   sourceLabel,
 }: HeroPreviewCanvasProps) => {
   const tint = bgColor || "#1A4D2E";
   const isMobile = device === "mobile";
+  const isArtwork = displayMode === "artwork";
+  const overlayBg = isArtwork ? "none" : getHeroOverlayGradient(device, tint, overlayStrength);
+
+  if (isArtwork) {
+    return (
+      <div
+        className={`relative overflow-hidden rounded-xl border border-border bg-primary ${
+          device === "mobile"
+            ? "max-w-[320px] mx-auto"
+            : device === "tablet"
+              ? "max-w-[640px] mx-auto"
+              : "w-full"
+        }`}
+        style={{ backgroundColor: tint }}
+      >
+        <img
+          src={mediaUrl}
+          alt={title || "Artwork banner preview"}
+          className="w-full h-auto max-h-[380px] object-contain mx-auto block"
+        />
+        {sourceLabel && (
+          <span className="absolute top-2 right-2 z-20 text-[10px] bg-black/65 text-white px-2 py-0.5 rounded font-mono">
+            {sourceLabel}
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
       className={`relative overflow-hidden rounded-xl border border-border bg-primary ${PREVIEW_FRAME_CLASSES[device]} flex ${
         isMobile ? "items-end" : "items-center"
       }`}
+      style={{ backgroundColor: tint }}
     >
       <img
         src={mediaUrl}
         alt={title || "Hero preview"}
         style={{ objectPosition }}
-        className="absolute inset-0 w-full h-full object-cover"
+        className={`absolute inset-0 w-full h-full ${imageFit === "contain" ? "object-contain" : "object-cover"}`}
       />
-      <div
-        className="absolute inset-0"
-        style={{
-          background: isMobile
-            ? `linear-gradient(0deg, ${tint}e6 0%, ${tint}b3 55%, ${tint}33 100%)`
-            : `linear-gradient(90deg, ${tint}d6 0%, ${tint}88 55%, transparent 100%)`,
-        }}
-      />
-      <div className="relative z-10 p-5 sm:p-7 max-w-md text-white">
-        <span className="inline-block bg-white/20 text-white text-[10px] font-medium px-2.5 py-1 rounded-full mb-2.5 backdrop-blur-sm border border-white/25">
-          {isFallbackHero ? "🌿 Store Settings Fallback" : "🌿 Featured Wellness Promotion"}
-        </span>
-        <h3 className={`font-heading font-bold leading-tight mb-2 ${isMobile ? "text-xl" : "text-2xl sm:text-3xl"}`}>
-          {title || "Banner Headline"}
-        </h3>
-        {subtitle && (
-          <p className={`text-white/90 leading-snug mb-4 ${isMobile ? "text-xs line-clamp-3" : "text-sm line-clamp-2"}`}>
-            {subtitle}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <span className="inline-flex items-center px-3.5 py-1.5 bg-secondary text-secondary-foreground font-semibold rounded-md text-xs shadow">
-            {ctaText || "Shop Now"}
+      {overlayBg !== "none" && (
+        <div className="absolute inset-0" style={{ background: overlayBg }} />
+      )}
+      {showOverlayText && (
+        <div className="relative z-10 p-5 sm:p-7 max-w-md text-white">
+          <span className="inline-block bg-white/20 text-white text-[10px] font-medium px-2.5 py-1 rounded-full mb-2.5 backdrop-blur-sm border border-white/25">
+            {isFallbackHero ? "🌿 Store Settings Fallback" : "🌿 Featured Wellness Promotion"}
           </span>
-          {quizCtaLabel && (
-            <span className="inline-flex items-center px-3.5 py-1.5 bg-gold text-primary font-semibold rounded-md text-xs shadow">
-              {quizCtaLabel}
-            </span>
+          <h3 className={`font-heading font-bold leading-tight mb-2 ${isMobile ? "text-xl" : "text-2xl sm:text-3xl"}`}>
+            {title || "Banner Headline"}
+          </h3>
+          {subtitle && (
+            <p className={`text-white/90 leading-snug mb-4 ${isMobile ? "text-xs line-clamp-3" : "text-sm line-clamp-2"}`}>
+              {subtitle}
+            </p>
           )}
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex items-center px-3.5 py-1.5 bg-secondary text-secondary-foreground font-semibold rounded-md text-xs shadow">
+              {ctaText || "Shop Now"}
+            </span>
+            {quizCtaLabel && (
+              <span className="inline-flex items-center px-3.5 py-1.5 bg-gold text-primary font-semibold rounded-md text-xs shadow">
+                {quizCtaLabel}
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {sourceLabel && (
         <span className="absolute top-2 right-2 z-20 text-[10px] bg-black/65 text-white px-2 py-0.5 rounded font-mono">
           {sourceLabel}
@@ -274,6 +319,10 @@ const AdminBanners = () => {
       tablet_focal_y: clampFocalPoint(b.tablet_focal_y),
       mobile_focal_x: clampFocalPoint(b.mobile_focal_x),
       mobile_focal_y: clampFocalPoint(b.mobile_focal_y),
+      display_mode: normalizeBannerDisplayMode(b.display_mode),
+      image_fit: normalizeBannerImageFit(b.image_fit),
+      show_overlay_text: b.show_overlay_text !== false,
+      overlay_strength: normalizeOverlayStrength(b.overlay_strength),
       cta_text: b.cta_text || "Shop Now",
       cta_link: link,
       bg_color: b.bg_color || "#1A4D2E",
@@ -419,6 +468,10 @@ const AdminBanners = () => {
       tablet_focal_y: clampFocalPoint(form.tablet_focal_y),
       mobile_focal_x: clampFocalPoint(form.mobile_focal_x),
       mobile_focal_y: clampFocalPoint(form.mobile_focal_y),
+      display_mode: form.display_mode,
+      image_fit: form.image_fit,
+      show_overlay_text: form.show_overlay_text,
+      overlay_strength: form.overlay_strength,
       cta_text: form.cta_text.trim() || "Shop Now",
       cta_link: ctaLink,
       bg_color: form.bg_color || "#1A4D2E",
@@ -727,11 +780,17 @@ const AdminBanners = () => {
                     bgColor={activePreviewSlide.bg_color}
                     mediaUrl={resolved.url || heroFallbackImg}
                     objectPosition={resolved.objectPosition}
+                    displayMode={normalizeBannerDisplayMode(activePreviewSlide.display_mode)}
+                    imageFit={normalizeBannerImageFit(activePreviewSlide.image_fit)}
+                    showOverlayText={activePreviewSlide.show_overlay_text !== false}
+                    overlayStrength={normalizeOverlayStrength(activePreviewSlide.overlay_strength)}
                     quizCtaLabel={secondaryQuizCta?.label || null}
                     sourceLabel={
-                      resolved.sourceDevice === "fallback"
-                        ? "Default fallback image"
-                        : `Using ${resolved.sourceDevice} image (${resolved.focalX}% ${resolved.focalY}%)`
+                      normalizeBannerDisplayMode(activePreviewSlide.display_mode) === "artwork"
+                        ? `Full Artwork · ${resolved.sourceDevice}`
+                        : resolved.sourceDevice === "fallback"
+                          ? "Default fallback image"
+                          : `Using ${resolved.sourceDevice} image (${resolved.focalX}% ${resolved.focalY}%)`
                     }
                   />
                   {liveHeroCount > 1 && (
@@ -952,6 +1011,70 @@ const AdminBanners = () => {
               <Input value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="Get up to 25% off on Ashwagandha & Moringa" />
             </div>
 
+            {/* Display Mode, Image Fit, & Overlay Controls */}
+            <div className="border rounded-xl p-3.5 bg-muted/20 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs font-semibold">Banner Display Mode</Label>
+                  <Select
+                    value={form.display_mode}
+                    onValueChange={(v: BannerDisplayMode) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        display_mode: v,
+                        ...(v === "artwork" ? { image_fit: "contain", show_overlay_text: false, overlay_strength: "none" } : { image_fit: "cover", show_overlay_text: true, overlay_strength: "medium" }),
+                      }))
+                    }
+                  >
+                    <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="photo_overlay">Photo + Overlay Text (clean photography)</SelectItem>
+                      <SelectItem value="artwork">Full Artwork Poster (no crop, text in image)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    {form.display_mode === "artwork"
+                      ? "Entire graphic stays visible with ZERO cropped text, no dark gradient, and no duplicate headline."
+                      : "Fills the hero frame with focal cropping and renders HTML headline/buttons over a gradient."}
+                  </p>
+                </div>
+
+                {form.display_mode === "photo_overlay" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="text-xs font-semibold">Image Fit</Label>
+                      <Select value={form.image_fit} onValueChange={(v: BannerImageFit) => setForm((prev) => ({ ...prev, image_fit: v }))}>
+                        <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="cover">Cover (fill)</SelectItem>
+                          <SelectItem value="contain">Contain (no crop)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs font-semibold">Gradient Overlay</Label>
+                      <Select value={form.overlay_strength} onValueChange={(v: BannerOverlayStrength) => setForm((prev) => ({ ...prev, overlay_strength: v }))}>
+                        <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">None</SelectItem>
+                          <SelectItem value="light">Light</SelectItem>
+                          <SelectItem value="medium">Medium</SelectItem>
+                          <SelectItem value="dark">Dark</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <label className="col-span-2 flex items-center gap-2 text-xs font-medium pt-1">
+                      <Switch
+                        checked={form.show_overlay_text}
+                        onCheckedChange={(v) => setForm((prev) => ({ ...prev, show_overlay_text: v }))}
+                      />
+                      Show headline, subtitle &amp; CTA buttons on top of image
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Responsive Device Images & Focal Point Controls */}
             <div className="border rounded-xl p-3.5 bg-muted/10 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -990,13 +1113,28 @@ const AdminBanners = () => {
                   bgColor={form.bg_color}
                   mediaUrl={editorResolvedMedia.url || heroFallbackImg}
                   objectPosition={editorResolvedMedia.objectPosition}
+                  displayMode={form.display_mode}
+                  imageFit={form.image_fit}
+                  showOverlayText={form.show_overlay_text}
+                  overlayStrength={form.overlay_strength}
                   quizCtaLabel={secondaryQuizCta?.label || null}
                   sourceLabel={
-                    editorResolvedMedia.sourceDevice === "fallback"
-                      ? "No image (fallback asset)"
-                      : `${editorResolvedMedia.sourceDevice} (${editorResolvedMedia.focalX}% ${editorResolvedMedia.focalY}%)`
+                    form.display_mode === "artwork"
+                      ? `Full Artwork · ${editorResolvedMedia.sourceDevice}`
+                      : editorResolvedMedia.sourceDevice === "fallback"
+                        ? "No image (fallback asset)"
+                        : `${editorResolvedMedia.sourceDevice} (${editorResolvedMedia.focalX}% ${editorResolvedMedia.focalY}%)`
                   }
                 />
+                {(form.display_mode === "artwork" || form.image_fit === "contain") ? (
+                  <p className="text-[11px] text-emerald-700 mt-1">
+                    No cropping occurs in this mode — the entire graphic stays visible on every screen size.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Tip: Focal X/Y sliders only shift the image when the screen ratio differs from the uploaded image ratio (zero overflow = no shift). For pre-designed posters with text baked in, choose <strong>Full Artwork Poster</strong> mode.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1118,6 +1256,10 @@ const AdminBanners = () => {
             tablet_focal_y: clampFocalPoint(payload.tablet_focal_y),
             mobile_focal_x: clampFocalPoint(payload.mobile_focal_x),
             mobile_focal_y: clampFocalPoint(payload.mobile_focal_y),
+            display_mode: normalizeBannerDisplayMode(payload.display_mode),
+            image_fit: normalizeBannerImageFit(payload.image_fit),
+            show_overlay_text: payload.show_overlay_text !== false,
+            overlay_strength: normalizeOverlayStrength(payload.overlay_strength),
             cta_text: payload.cta_text || "Shop Now",
             cta_link: payload.cta_link || "/shop",
             bg_color: payload.bg_color || "#1A4D2E",

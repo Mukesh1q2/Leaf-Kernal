@@ -6,6 +6,41 @@ export type BannerEffectiveStatus =
   | "Blocked";
 
 export type BannerDevice = "desktop" | "tablet" | "mobile";
+export type BannerDisplayMode = "photo_overlay" | "artwork";
+export type BannerImageFit = "cover" | "contain";
+export type BannerOverlayStrength = "none" | "light" | "medium" | "dark";
+
+export function normalizeBannerDisplayMode(value?: string | null): BannerDisplayMode {
+  return value === "artwork" ? "artwork" : "photo_overlay";
+}
+
+export function normalizeBannerImageFit(value?: string | null): BannerImageFit {
+  return value === "contain" ? "contain" : "cover";
+}
+
+export function normalizeOverlayStrength(value?: string | null): BannerOverlayStrength {
+  if (value === "none" || value === "light" || value === "dark") return value;
+  return "medium";
+}
+
+export function getHeroOverlayGradient(
+  device: BannerDevice,
+  tintColor: string | null | undefined,
+  strength: BannerOverlayStrength
+): string {
+  if (strength === "none") return "none";
+  const tint = tintColor || "#1A4D2E";
+  const alphaMap: Record<Exclude<BannerOverlayStrength, "none">, { start: string; mid: string; end: string }> = {
+    light: { start: "80", mid: "44", end: "00" },
+    medium: { start: "d6", mid: "88", end: "00" },
+    dark: { start: "f0", mid: "b8", end: "22" },
+  };
+  const a = alphaMap[strength];
+  if (device === "mobile") {
+    return `linear-gradient(0deg, ${tint}${a.start} 0%, ${tint}${a.mid} 55%, ${tint}${a.end} 100%)`;
+  }
+  return `linear-gradient(90deg, ${tint}${a.start} 0%, ${tint}${a.mid} 55%, ${tint}${a.end} 100%)`;
+}
 
 export interface BannerStatusInput {
   is_active?: boolean | null;
@@ -56,8 +91,8 @@ export const BANNER_DEVICE_GUIDANCE: Record<
   },
   mobile: {
     label: "Mobile",
-    dimensions: "750 × 900 px",
-    aspect: "5:6 portrait",
+    dimensions: "750 × 900 px (or 1080 × 1080 px)",
+    aspect: "5:6 portrait or 1:1 square",
     viewportHint: "< 640 px",
   },
 };
