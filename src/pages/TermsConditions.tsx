@@ -10,7 +10,16 @@ const TermsConditions = () => {
       <Header />
       <main className="container max-w-3xl py-12 md:py-16 prose prose-neutral prose-headings:font-heading prose-headings:text-foreground prose-p:text-muted-foreground prose-li:text-muted-foreground prose-strong:text-foreground">
         <h1 className="text-3xl md:text-4xl font-heading font-bold text-foreground">Terms &amp; Conditions</h1>
-        <p className="text-sm text-muted-foreground">Last Updated: July 21, 2026</p>
+        <p className="text-sm text-muted-foreground">
+          Last Updated:{" "}
+          {settings.terms_effective_date
+            ? new Date(settings.terms_effective_date).toLocaleDateString("en-IN", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })
+            : "December 22, 2026"}
+        </p>
         <p>Welcome to <strong>UVEDIQ</strong>, a brand owned by <strong>{settings.store_name} Superfoods Company</strong>. By accessing or using our website, you agree to the following Terms &amp; Conditions. Please read them carefully.</p>
 
         <h2>1. General Information</h2>

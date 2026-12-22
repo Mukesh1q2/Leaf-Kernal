@@ -52,7 +52,7 @@ describe("Audit Fixes — 8 Storefront, CMS & Backend Issues", () => {
     expect(hookSrc).toContain("verifyStandardWebhookSignature");
     expect(hookSrc).toContain("sendEmailViaConfiguredProvider");
 
-    const configToml = readRepoFile("supabase/config.toml");
+    const configToml = readRepoFile("supabase/config.toml").replace(/\r\n/g, "\n");
     expect(configToml).toContain("[functions.auth-send-email]\nverify_jwt = false");
   });
 

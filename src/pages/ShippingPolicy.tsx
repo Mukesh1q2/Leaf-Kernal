@@ -10,7 +10,16 @@ const ShippingPolicy = () => {
       <Header />
       <main className="container max-w-3xl py-12 md:py-16 prose prose-neutral prose-headings:font-heading prose-headings:text-foreground prose-p:text-muted-foreground prose-li:text-muted-foreground prose-strong:text-foreground">
         <h1 className="text-3xl md:text-4xl font-heading font-bold text-foreground">Shipping Policy</h1>
-        <p className="text-sm text-muted-foreground">Last Updated: July 21, 2026</p>
+        <p className="text-sm text-muted-foreground">
+          Last Updated:{" "}
+          {settings.shipping_policy_effective_date
+            ? new Date(settings.shipping_policy_effective_date).toLocaleDateString("en-IN", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })
+            : "December 22, 2026"}
+        </p>
         <p>At <strong>UVEDIQ</strong>, a brand owned by <strong>{settings.store_name} Superfoods Company</strong>, we strive to deliver your orders safely and as quickly as possible.</p>
 
         <h2>1. Order Processing</h2>
@@ -49,7 +58,7 @@ const ShippingPolicy = () => {
         <p>Please ensure your address, contact number, and PIN code are accurate. UVEDIQ is not responsible for delays or failed deliveries due to incorrect details.</p>
 
         <h2>7. Damaged or Tampered Packages</h2>
-        <p>If your package appears damaged, opened, or tampered with: do not accept it if damage is significant, take photographs, and contact us within <strong>48 hours</strong> of delivery.</p>
+        <p>If your package appears damaged, opened, or tampered with: do not accept it if damage is significant, take photographs, and contact us within <strong>{settings.shipping_policy_damage_window}</strong> of delivery.</p>
 
         <h2>8. Delays Beyond Our Control</h2>
         <p>Delays may occur due to weather, natural disasters, government restrictions, holidays, transport disruptions, or courier delays.</p>
