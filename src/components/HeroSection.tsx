@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { isValidNavigationUrl } from "@/lib/navigation";
 import {
+  HERO_BANNERS_CACHE_KEY,
   filterLiveHeroBanners,
   getHeroOverlayGradient,
   normalizeBannerDisplayMode,
@@ -50,8 +51,6 @@ function getViewportDevice(): BannerDevice {
   if (window.innerWidth < 1024) return "tablet";
   return "desktop";
 }
-
-const HERO_BANNERS_CACHE_KEY = "lk_hero_banners_cache_v1";
 
 function readCachedHeroBanners(): HeroBanner[] {
   if (typeof window === "undefined") return [];

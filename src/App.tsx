@@ -13,6 +13,7 @@ import ChatWidget from "@/components/ChatWidget";
 import ConsentBanner from "@/components/ConsentBanner";
 import RouteTracker from "@/components/RouteTracker";
 import MobileBottomNav from "@/components/MobileBottomNav";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { getFeatureFlags } from "@/lib/featureFlags";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
@@ -262,7 +263,9 @@ const App = () => (
               <Toaster />
               <Sonner />
               <BrowserRouter>
-                <StorefrontShell />
+                <ErrorBoundary scope="storefront">
+                  <StorefrontShell />
+                </ErrorBoundary>
               </BrowserRouter>
             </TooltipProvider>
           </NotificationsProvider>

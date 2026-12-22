@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,8 @@ import { Link } from "react-router-dom";
 import { clearStoreSettingsCache } from "@/hooks/useStoreSettings";
 import { logAdminActivity } from "@/lib/adminActivityLog";
 import { resolveHeroQuizCta, validateHeroQuizCtaInput } from "@/lib/heroCta";
+
+const RichTextEditor = lazy(() => import("@/components/RichTextEditor"));
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -272,15 +274,22 @@ const AdminSettings = () => {
                   placeholder="7-day return & replacement window for damaged, wrong, defective, or missing items."
                 />
               </div>
-              <div>
-                <Label>Full Policy Content (HTML supported, sanitized before rendering)</Label>
-                <Textarea
-                  value={settings.return_policy_html || ""}
-                  onChange={(e) => update("return_policy_html", e.target.value)}
-                  rows={8}
-                  placeholder="<h2>1. Eligibility</h2><p>...</p>"
-                  className="font-mono text-xs"
-                />
+              <div className="space-y-1.5">
+                <Label>Full Policy Content (sanitized before rendering)</Label>
+                <Suspense
+                  fallback={
+                    <div className="min-h-[220px] rounded-md border border-input bg-muted/30 flex items-center justify-center text-xs text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      Loading rich text editor...
+                    </div>
+                  }
+                >
+                  <RichTextEditor
+                    content={settings.return_policy_html || ""}
+                    onChange={(html) => update("return_policy_html", html)}
+                    placeholder="Write your return & replacement policy..."
+                  />
+                </Suspense>
               </div>
             </CardContent>
           </Card>

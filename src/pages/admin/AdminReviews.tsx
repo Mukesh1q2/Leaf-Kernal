@@ -4,6 +4,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Check, X, Star, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
@@ -17,6 +20,9 @@ const AdminReviews = () => {
   const [filter, setFilter] = useState("all");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [isRejecting, setIsRejecting] = useState(false);
   const { toast } = useToast();
 
   const fetchReviews = useCallback(async () => {
@@ -39,14 +45,11 @@ const AdminReviews = () => {
 
   useEffect(() => { void fetchReviews(); }, [fetchReviews]);
 
-  const updateStatus = async (id: string, nextStatus: "approved" | "rejected" | "pending") => {
-    let reason: string | null = null;
-    if (nextStatus === "rejected") {
-      const input = window.prompt("Optional reason for rejecting this review (visible to the customer):", "");
-      if (input === null) return; // cancelled
-      reason = input.trim() || null;
-    }
-
+  const updateStatus = async (
+    id: string,
+    nextStatus: "approved" | "rejected" | "pending",
+    reason: string | null = null
+  ) => {
     const is_approved = nextStatus === "approved";
     const { error: rpcError } = await (supabase.rpc as any)("moderate_product_review", {
       p_review_id: id,
@@ -190,7 +193,15 @@ const AdminReviews = () => {
                         </Button>
                       )}
                       {getRowStatus(r) !== "rejected" && (
-                        <Button variant="ghost" size="icon" onClick={() => updateStatus(r.id, "rejected")} title="Reject">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            setRejectTargetId(r.id);
+                            setRejectReason(r.rejection_reason || "");
+                          }}
+                          title="Reject"
+                        >
                           <X className="h-4 w-4 text-amber-600" />
                         </Button>
                       )}
@@ -215,6 +226,62 @@ const AdminReviews = () => {
         loading={isDeleting}
         onConfirm={confirmDeleteReview}
       />
+
+      <Dialog
+        open={!!rejectTargetId}
+        onOpenChange={(open) => {
+          if (!open && !isRejecting) {
+            setRejectTargetId(null);
+            setRejectReason("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reject Review</DialogTitle>
+            <DialogDescription>
+              Optionally share why this review is being rejected. This note is visible to the customer.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="review-rejection-reason">Rejection reason (optional)</Label>
+            <Textarea
+              id="review-rejection-reason"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="e.g., Contains promotional links or does not describe the product."
+              rows={3}
+              maxLength={500}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={isRejecting}
+              onClick={() => {
+                setRejectTargetId(null);
+                setRejectReason("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isRejecting}
+              onClick={async () => {
+                if (!rejectTargetId) return;
+                setIsRejecting(true);
+                await updateStatus(rejectTargetId, "rejected", rejectReason.trim() || null);
+                setIsRejecting(false);
+                setRejectTargetId(null);
+                setRejectReason("");
+              }}
+            >
+              {isRejecting ? "Rejecting..." : "Reject Review"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

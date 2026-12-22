@@ -7,6 +7,7 @@ import Footer from "@/components/Footer";
 import { SEOHead } from "@/components/SEOHead";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
+import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { supabase } from "@/integrations/supabase/client";
 import { hasAnyCmsRole } from "@/lib/cmsRoles";
 import {
@@ -25,6 +26,7 @@ import ProductImage from "@/components/ProductImage";
 const Quiz = () => {
   const { user } = useAuth();
   const { addToCart } = useCart();
+  const { settings, loading: settingsLoading } = useStoreSettings();
   const [searchParams] = useSearchParams();
   const previewParam = searchParams.get("preview") === "draft";
 
@@ -141,6 +143,50 @@ const Quiz = () => {
 
   const exactResults = (results || []).filter((r) => r.matchType === "exact");
   const catalogExtras = (results || []).filter((r) => r.matchType === "catalog");
+
+  const isQuizPaused = !settingsLoading && !settings.quiz_enabled && !(previewParam && isStaffPreviewAllowed);
+
+  if (isQuizPaused) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col">
+        <SEOHead
+          title="Wellness Quiz Temporarily Paused"
+          description="Our personalized wellness quiz is temporarily paused. Explore our superfoods catalog in the meantime."
+          url="https://leafandkernel.com/quiz"
+        />
+        <Header />
+        <main className="flex-1 flex items-center justify-center px-6 py-20 text-center">
+          <div className="max-w-md w-full rounded-2xl border border-border bg-card p-8 shadow-sm space-y-5">
+            <div className="w-12 h-12 rounded-full bg-primary/10 text-primary mx-auto flex items-center justify-center">
+              <Sparkles size={24} />
+            </div>
+            <h1 className="text-2xl font-heading font-bold text-foreground">
+              Wellness Quiz Is Temporarily Paused
+            </h1>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              We are updating our quiz recommendations to serve you better. Browse our full collection of plant-powered superfoods in the meantime.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <Link
+                to="/shop"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-forest-light transition-colors"
+              >
+                Explore Shop
+                <ArrowRight size={15} />
+              </Link>
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium rounded-lg border border-border text-foreground hover:bg-muted transition-colors"
+              >
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background flex flex-col">

@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -269,7 +268,8 @@ const AdminPincodes = () => {
     URL.revokeObjectURL(url);
   };
 
-  const downloadXlsxTemplate = () => {
+  const downloadXlsxTemplate = async () => {
+    const XLSX = await import("xlsx");
     const ws = XLSX.utils.json_to_sheet(PINCODE_TEMPLATE_ROWS);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Pincodes");
@@ -278,6 +278,7 @@ const AdminPincodes = () => {
 
   const handleFileSelected = async (file: File) => {
     try {
+      const XLSX = await import("xlsx");
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: "array" });
       const firstSheet = workbook.SheetNames[0];

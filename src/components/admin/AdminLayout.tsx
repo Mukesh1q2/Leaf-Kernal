@@ -7,6 +7,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import AdminSidebar from "./AdminSidebar";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { SESSION_TIMEOUT_MS } from "@/pages/admin/AdminLogin";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -236,20 +237,22 @@ const AdminLayout = () => {
               </div>
             </header>
             <div className="p-6">
-              <Outlet
-                context={{
-                  roles: userRoles,
-                  isAdmin,
-                  isEditor,
-                  isContentManager,
-                  isInventoryManager,
-                  isCustomerSupport,
-                  isModerator,
-                  isMaster,
-                  marketingAccess,
-                  refreshMarketingAccess,
-                }}
-              />
+              <ErrorBoundary scope="admin">
+                <Outlet
+                  context={{
+                    roles: userRoles,
+                    isAdmin,
+                    isEditor,
+                    isContentManager,
+                    isInventoryManager,
+                    isCustomerSupport,
+                    isModerator,
+                    isMaster,
+                    marketingAccess,
+                    refreshMarketingAccess,
+                  }}
+                />
+              </ErrorBoundary>
             </div>
           </main>
         </div>

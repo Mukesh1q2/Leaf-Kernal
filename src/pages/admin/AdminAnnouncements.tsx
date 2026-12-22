@@ -79,6 +79,7 @@ export const AdminAnnouncements = () => {
   const [copiedPreview, setCopiedPreview] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [pendingSwitchItem, setPendingSwitchItem] = useState<AnnouncementBarConfig | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Active form state
@@ -314,16 +315,20 @@ export const AdminAnnouncements = () => {
     }, 60);
   };
 
-  const handleSelectAnnouncement = (item: AnnouncementBarConfig) => {
-    if (isDirty && item.id !== editingId) {
-      const ok = window.confirm("Discard your unsaved announcement changes and switch?");
-      if (!ok) return;
-    }
+  const applySelectedAnnouncement = (item: AnnouncementBarConfig) => {
     setIsCreatingNew(false);
     setEditingId(item.id);
     setForm(item);
     setSavedBaseline(item);
     setScheduleError(null);
+  };
+
+  const handleSelectAnnouncement = (item: AnnouncementBarConfig) => {
+    if (isDirty && item.id !== editingId) {
+      setPendingSwitchItem(item);
+      return;
+    }
+    applySelectedAnnouncement(item);
   };
 
   const handleDelete = (id: string) => {
@@ -1187,6 +1192,20 @@ export const AdminAnnouncements = () => {
         confirmText="Delete Announcement"
         loading={isDeleting}
         onConfirm={confirmDeleteAnnouncement}
+      />
+
+      <ConfirmDialog
+        open={!!pendingSwitchItem}
+        onOpenChange={(open) => !open && setPendingSwitchItem(null)}
+        title="Discard Unsaved Changes?"
+        description="You have unsaved announcement edits. Switching now will discard those changes."
+        confirmText="Discard & Switch"
+        onConfirm={() => {
+          if (pendingSwitchItem) {
+            applySelectedAnnouncement(pendingSwitchItem);
+          }
+          setPendingSwitchItem(null);
+        }}
       />
     </div>
   );

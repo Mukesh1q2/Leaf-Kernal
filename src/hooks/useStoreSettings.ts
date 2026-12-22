@@ -86,7 +86,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   facebook_url: "https://facebook.com/leafandkernel",
   youtube_url: "",
   twitter_url: "",
-  free_shipping_threshold: 999,
+  free_shipping_threshold: 799,
   standard_shipping_fee: 79,
   gst_rate_pct: 18,
   cod_enabled: true,

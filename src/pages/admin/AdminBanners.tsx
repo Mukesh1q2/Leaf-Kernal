@@ -43,6 +43,7 @@ import {
   HERO_CAROUSEL_MAX_INTERVAL_SECONDS,
   HERO_CAROUSEL_MIN_INTERVAL_SECONDS,
   clampFocalPoint,
+  clearHeroBannersCache,
   filterLiveHeroBanners,
   getBannerEffectiveStatus,
   getBannerStatusDetails,
@@ -365,7 +366,7 @@ const AdminBanners = () => {
       }
 
       clearStoreSettingsCache();
-      try { window.sessionStorage.removeItem("lk_hero_banners_cache_v1"); } catch { /* ignore */ }
+      clearHeroBannersCache();
       await logAdminActivity({
         action: "update",
         entityType: "site_settings",
@@ -387,6 +388,7 @@ const AdminBanners = () => {
       toast({ title: "Status update failed", description: error.message, variant: "destructive" });
       return;
     }
+    clearHeroBannersCache();
     await logAdminActivity({
       action: "status_change",
       entityType: "banner",
@@ -420,6 +422,7 @@ const AdminBanners = () => {
       });
       return;
     }
+    clearHeroBannersCache();
     void loadBannersAndProducts();
   };
 
@@ -519,6 +522,7 @@ const AdminBanners = () => {
       toast({ title: "Banner created successfully" });
     }
 
+    clearHeroBannersCache();
     setSaving(false);
     setDialogOpen(false);
     void loadBannersAndProducts();
@@ -539,6 +543,7 @@ const AdminBanners = () => {
     if (error) {
       toast({ title: "Failed to delete banner", description: error.message, variant: "destructive" });
     } else {
+      clearHeroBannersCache();
       await logAdminActivity({
         action: "delete",
         entityType: "banner",

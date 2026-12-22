@@ -100,6 +100,16 @@ export const BANNER_DEVICE_GUIDANCE: Record<
 export const HERO_CAROUSEL_MIN_INTERVAL_SECONDS = 3;
 export const HERO_CAROUSEL_MAX_INTERVAL_SECONDS = 30;
 export const HERO_CAROUSEL_DEFAULT_INTERVAL_SECONDS = 6;
+export const HERO_BANNERS_CACHE_KEY = "lk_hero_banners_cache_v1";
+
+export function clearHeroBannersCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(HERO_BANNERS_CACHE_KEY);
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
 
 const ACTIVE_SLOTS = new Set(["hero", "promo"]);
 
