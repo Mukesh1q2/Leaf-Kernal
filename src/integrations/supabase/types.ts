@@ -187,14 +187,22 @@ export type Database = {
           created_at: string
           cta_link: string | null
           cta_text: string | null
+          desktop_focal_x: number
+          desktop_focal_y: number
           ends_at: string | null
           id: string
           image_url: string | null
           is_active: boolean | null
+          mobile_focal_x: number
+          mobile_focal_y: number
+          mobile_image_url: string | null
           position: string | null
           sort_order: number | null
           starts_at: string | null
           subtitle: string | null
+          tablet_focal_x: number
+          tablet_focal_y: number
+          tablet_image_url: string | null
           title: string
           updated_at: string
         }
@@ -203,14 +211,22 @@ export type Database = {
           created_at?: string
           cta_link?: string | null
           cta_text?: string | null
+          desktop_focal_x?: number
+          desktop_focal_y?: number
           ends_at?: string | null
           id?: string
           image_url?: string | null
           is_active?: boolean | null
+          mobile_focal_x?: number
+          mobile_focal_y?: number
+          mobile_image_url?: string | null
           position?: string | null
           sort_order?: number | null
           starts_at?: string | null
           subtitle?: string | null
+          tablet_focal_x?: number
+          tablet_focal_y?: number
+          tablet_image_url?: string | null
           title: string
           updated_at?: string
         }
@@ -219,14 +235,22 @@ export type Database = {
           created_at?: string
           cta_link?: string | null
           cta_text?: string | null
+          desktop_focal_x?: number
+          desktop_focal_y?: number
           ends_at?: string | null
           id?: string
           image_url?: string | null
           is_active?: boolean | null
+          mobile_focal_x?: number
+          mobile_focal_y?: number
+          mobile_image_url?: string | null
           position?: string | null
           sort_order?: number | null
           starts_at?: string | null
           subtitle?: string | null
+          tablet_focal_x?: number
+          tablet_focal_y?: number
+          tablet_image_url?: string | null
           title?: string
           updated_at?: string
         }

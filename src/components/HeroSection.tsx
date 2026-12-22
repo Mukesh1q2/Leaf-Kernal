@@ -4,7 +4,12 @@ import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useStoreSettings } from "@/hooks/useStoreSettings";
 import { isValidNavigationUrl } from "@/lib/navigation";
-import { filterLiveHeroBanners } from "@/lib/bannerStatus";
+import {
+  filterLiveHeroBanners,
+  resolveBannerImageForDevice,
+  shouldAutoplayHeroCarousel,
+  type BannerDevice,
+} from "@/lib/bannerStatus";
 import { resolveHeroQuizCta } from "@/lib/heroCta";
 import heroImg from "@/assets/hero-superfoods.jpg";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -14,11 +19,28 @@ interface HeroBanner {
   title: string;
   subtitle: string | null;
   image_url: string | null;
+  tablet_image_url?: string | null;
+  mobile_image_url?: string | null;
+  desktop_focal_x?: number | null;
+  desktop_focal_y?: number | null;
+  tablet_focal_x?: number | null;
+  tablet_focal_y?: number | null;
+  mobile_focal_x?: number | null;
+  mobile_focal_y?: number | null;
   cta_text: string | null;
   cta_link: string | null;
   bg_color: string | null;
+  sort_order?: number | null;
   starts_at: string | null;
   ends_at: string | null;
+  created_at?: string | null;
+}
+
+function getViewportDevice(): BannerDevice {
+  if (typeof window === "undefined") return "desktop";
+  if (window.innerWidth < 640) return "mobile";
+  if (window.innerWidth < 1024) return "tablet";
+  return "desktop";
 }
 
 const HeroSection = () => {
@@ -28,6 +50,7 @@ const HeroSection = () => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [viewportDevice, setViewportDevice] = useState<BannerDevice>(getViewportDevice);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -39,9 +62,18 @@ const HeroSection = () => {
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportDevice(getViewportDevice());
+    onResize();
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     (async () => {
       try {
+        // Fetch ALL active hero banners (no max count cap)
         const { data, error } = await supabase
           .from("banners")
           .select("*")
@@ -55,7 +87,7 @@ const HeroSection = () => {
           return;
         }
 
-        const valid = filterLiveHeroBanners(data);
+        const valid = filterLiveHeroBanners(data as HeroBanner[]);
 
         if (mounted) {
           setHeroBanners(valid);
@@ -71,26 +103,38 @@ const HeroSection = () => {
     };
   }, []);
 
-  // Auto-advance only when multiple banners exist and user hasn't paused or requested reduced motion
+  const canAutoplay = shouldAutoplayHeroCarousel({
+    bannerCount: heroBanners.length,
+    autoplayEnabled: settings.hero_carousel_autoplay_enabled,
+    paused,
+    prefersReducedMotion,
+  });
+
   useEffect(() => {
-    if (heroBanners.length <= 1 || paused || prefersReducedMotion) return;
-    const interval = setInterval(() => {
+    if (!canAutoplay) return;
+    const intervalMs = Math.max(3, Math.min(30, settings.hero_carousel_interval_seconds || 6)) * 1000;
+    const interval = window.setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % heroBanners.length);
-    }, 6000);
-    return () => clearInterval(interval);
-  }, [heroBanners.length, paused, prefersReducedMotion]);
+    }, intervalMs);
+    return () => window.clearInterval(interval);
+  }, [canAutoplay, heroBanners.length, settings.hero_carousel_interval_seconds]);
 
   if (heroBanners.length > 0) {
     const safeIndex = currentIndex % heroBanners.length;
     const banner = heroBanners[safeIndex];
-    const bgImage = banner.image_url || heroImg;
+    const resolvedMedia = resolveBannerImageForDevice(banner, viewportDevice);
+    const bgImage = resolvedMedia.url || heroImg;
     const rawTarget = banner.cta_link || "/shop";
     const ctaTarget = isValidNavigationUrl(rawTarget) ? rawTarget : "/shop";
     const isExternalCta = /^https?:\/\//i.test(ctaTarget);
+    const hasCarousel = heroBanners.length > 1;
+    const tint = banner.bg_color || "#1A4D2E";
 
     return (
       <section
-        className="relative overflow-hidden min-h-[500px] max-h-[85vh] flex items-center bg-primary"
+        aria-roledescription={hasCarousel ? "carousel" : undefined}
+        aria-label={hasCarousel ? "Featured promotions" : banner.title}
+        className="relative overflow-hidden min-h-[440px] sm:min-h-[480px] lg:min-h-[520px] max-h-[85vh] flex items-end sm:items-center bg-primary"
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
         onFocusCapture={() => setPaused(true)}
@@ -102,24 +146,36 @@ const HeroSection = () => {
       >
         <AnimatePresence mode="wait">
           <motion.div
-            key={banner.id}
+            key={`${banner.id}-${viewportDevice}`}
             initial={prefersReducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={prefersReducedMotion ? undefined : { opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.6 }}
             className="absolute inset-0"
           >
-            <img src={bgImage} alt={banner.title} className="w-full h-full object-cover" />
+            <img
+              src={bgImage}
+              alt={banner.title}
+              style={{ objectPosition: resolvedMedia.objectPosition }}
+              className="w-full h-full object-cover"
+            />
             <div
               className="absolute inset-0"
               style={{
-                background: `linear-gradient(90deg, ${banner.bg_color || "#1A4D2E"}cc 0%, ${banner.bg_color || "#1A4D2E"}88 55%, transparent 100%)`,
+                background:
+                  viewportDevice === "mobile"
+                    ? `linear-gradient(0deg, ${tint}e6 0%, ${tint}b3 55%, ${tint}33 100%)`
+                    : `linear-gradient(90deg, ${tint}d6 0%, ${tint}88 55%, transparent 100%)`,
               }}
             />
           </motion.div>
         </AnimatePresence>
 
-        <div className="container relative z-10 py-16 md:py-20 lg:py-24">
+        <div
+          className={`container relative z-10 py-12 sm:py-16 md:py-20 lg:py-24 ${
+            hasCarousel ? "pb-20 sm:pb-24" : ""
+          }`}
+        >
           <motion.div
             key={`content-${banner.id}`}
             initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
@@ -127,31 +183,31 @@ const HeroSection = () => {
             transition={{ duration: prefersReducedMotion ? 0 : 0.7, ease: "easeOut" }}
             className="max-w-xl text-white"
           >
-            <span className="inline-block bg-white/20 text-white text-sm font-medium px-4 py-1.5 rounded-full mb-6 backdrop-blur-sm border border-white/30">
+            <span className="inline-block bg-white/20 text-white text-xs sm:text-sm font-medium px-3.5 py-1.5 rounded-full mb-4 sm:mb-6 backdrop-blur-sm border border-white/30">
               🌿 Featured Wellness Promotion
             </span>
-            <h1 className="text-4xl md:text-5xl lg:text-6xl font-heading font-bold leading-tight mb-6 drop-shadow-sm">
+            <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-heading font-bold leading-tight mb-4 sm:mb-6 drop-shadow-sm">
               {banner.title}
             </h1>
             {banner.subtitle && (
-              <p className="text-lg md:text-xl text-white/90 leading-relaxed mb-8 max-w-md drop-shadow-sm">
+              <p className="text-base sm:text-lg md:text-xl text-white/90 leading-relaxed mb-6 sm:mb-8 max-w-md drop-shadow-sm">
                 {banner.subtitle}
               </p>
             )}
-            <div className="flex flex-wrap gap-4">
+            <div className="flex flex-wrap gap-3 sm:gap-4">
               {isExternalCta ? (
                 <a
                   href={ctaTarget}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
+                  className="inline-flex items-center px-6 sm:px-8 py-3 sm:py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg text-sm sm:text-base"
                 >
                   {banner.cta_text || "Shop Now"}
                 </a>
               ) : (
                 <Link
                   to={ctaTarget}
-                  className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
+                  className="inline-flex items-center px-6 sm:px-8 py-3 sm:py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg text-sm sm:text-base"
                 >
                   {banner.cta_text || "Shop Now"}
                 </Link>
@@ -162,14 +218,14 @@ const HeroSection = () => {
                     href={secondaryQuizCta.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                    className="inline-flex items-center gap-2 px-6 sm:px-8 py-3 sm:py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg text-sm sm:text-base"
                   >
                     {secondaryQuizCta.label}
                   </a>
                 ) : (
                   <Link
                     to={secondaryQuizCta.href}
-                    className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                    className="inline-flex items-center gap-2 px-6 sm:px-8 py-3 sm:py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg text-sm sm:text-base"
                   >
                     {secondaryQuizCta.label}
                   </Link>
@@ -178,32 +234,44 @@ const HeroSection = () => {
           </motion.div>
         </div>
 
-        {heroBanners.length > 1 && (
-          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/35 backdrop-blur-sm px-3 py-1.5 rounded-full">
+        {hasCarousel && (
+          <div
+            role="group"
+            aria-label="Slide controls"
+            className="absolute bottom-5 sm:bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/40 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-[92vw]"
+          >
             <button
               type="button"
               onClick={() => setCurrentIndex((prev) => (prev - 1 + heroBanners.length) % heroBanners.length)}
-              className="text-white hover:text-secondary p-1"
+              className="text-white hover:text-secondary p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               aria-label="Previous banner"
             >
-              <ChevronLeft size={16} />
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-            {heroBanners.map((b, idx) => (
-              <button
-                type="button"
-                key={b.id}
-                onClick={() => setCurrentIndex(idx)}
-                className={`h-2 rounded-full transition-all ${idx === safeIndex ? "w-6 bg-secondary" : "w-2 bg-white/50"}`}
-                aria-label={`Go to slide ${idx + 1}`}
-              />
-            ))}
+            <div className="flex items-center gap-1.5 overflow-x-auto max-w-[55vw]">
+              {heroBanners.map((b, idx) => (
+                <button
+                  type="button"
+                  key={b.id}
+                  onClick={() => setCurrentIndex(idx)}
+                  aria-current={idx === safeIndex ? "true" : undefined}
+                  aria-label={`Go to slide ${idx + 1} of ${heroBanners.length}: ${b.title}`}
+                  className={`h-2 rounded-full transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${
+                    idx === safeIndex ? "w-6 bg-secondary" : "w-2 bg-white/55 hover:bg-white/80"
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="text-[11px] font-mono text-white/85 px-1 hidden sm:inline" aria-live="polite">
+              {safeIndex + 1}/{heroBanners.length}
+            </span>
             <button
               type="button"
               onClick={() => setCurrentIndex((prev) => (prev + 1) % heroBanners.length)}
-              className="text-white hover:text-secondary p-1"
+              className="text-white hover:text-secondary p-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               aria-label="Next banner"
             >
-              <ChevronRight size={16} />
+              <ChevronRight size={16} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -212,38 +280,38 @@ const HeroSection = () => {
   }
 
   return (
-    <section className="relative overflow-hidden max-h-[85vh] flex items-center">
+    <section className="relative overflow-hidden min-h-[440px] sm:min-h-[480px] lg:min-h-[520px] max-h-[85vh] flex items-end sm:items-center">
       <div className="absolute inset-0">
         <img src={heroImg} alt="Ayurvedic superfoods flat lay" className="w-full h-full object-cover" />
-        <div className="absolute inset-0 bg-gradient-to-r from-primary/85 via-primary/60 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t sm:bg-gradient-to-r from-primary/90 via-primary/65 to-transparent" />
       </div>
 
-      <div className="container relative z-10 py-16 md:py-20 lg:py-24">
+      <div className="container relative z-10 py-12 sm:py-16 md:py-20 lg:py-24">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: prefersReducedMotion ? 0 : 0.7, ease: "easeOut" }}
           className="max-w-xl"
         >
-          <span className="inline-block bg-secondary/20 text-leaf-light text-sm font-medium px-4 py-1.5 rounded-full mb-6 backdrop-blur-sm border border-leaf-light/20">
+          <span className="inline-block bg-secondary/20 text-leaf-light text-xs sm:text-sm font-medium px-3.5 py-1.5 rounded-full mb-4 sm:mb-6 backdrop-blur-sm border border-leaf-light/20">
             🌿 Ayurveda meets modern wellness
           </span>
-          <h1 className="text-4xl md:text-5xl lg:text-6xl font-heading font-bold text-primary-foreground leading-tight mb-6">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-heading font-bold text-primary-foreground leading-tight mb-4 sm:mb-6">
             {settings.hero_headline}
           </h1>
-          <p className="text-lg md:text-xl text-primary-foreground/80 leading-relaxed mb-8 max-w-md">
+          <p className="text-base sm:text-lg md:text-xl text-primary-foreground/80 leading-relaxed mb-6 sm:mb-8 max-w-md">
             {settings.hero_subtitle}
           </p>
-          <div className="flex flex-wrap gap-4">
+          <div className="flex flex-wrap gap-3 sm:gap-4">
             <Link
               to={settings.hero_cta_link || "/shop"}
-              className="inline-flex items-center px-8 py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg"
+              className="inline-flex items-center px-6 sm:px-8 py-3 sm:py-3.5 bg-secondary text-secondary-foreground font-semibold rounded-lg hover:bg-leaf transition-colors shadow-lg text-sm sm:text-base"
             >
               {settings.hero_cta_text || "Shop Superfoods"}
             </Link>
             <Link
               to="/bundles"
-              className="inline-flex items-center px-8 py-3.5 bg-primary-foreground/10 text-primary-foreground font-semibold rounded-lg hover:bg-primary-foreground/20 transition-colors backdrop-blur-sm border border-primary-foreground/20"
+              className="inline-flex items-center px-6 sm:px-8 py-3 sm:py-3.5 bg-primary-foreground/10 text-primary-foreground font-semibold rounded-lg hover:bg-primary-foreground/20 transition-colors backdrop-blur-sm border border-primary-foreground/20 text-sm sm:text-base"
             >
               Combos &amp; Bundles
             </Link>
@@ -253,14 +321,14 @@ const HeroSection = () => {
                   href={secondaryQuizCta.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                  className="inline-flex items-center gap-2 px-6 sm:px-8 py-3 sm:py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg text-sm sm:text-base"
                 >
                   {secondaryQuizCta.label}
                 </a>
               ) : (
                 <Link
                   to={secondaryQuizCta.href}
-                  className="inline-flex items-center gap-2 px-8 py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg"
+                  className="inline-flex items-center gap-2 px-6 sm:px-8 py-3 sm:py-3.5 bg-gold text-primary font-semibold rounded-lg hover:bg-gold-light transition-colors shadow-lg text-sm sm:text-base"
                 >
                   {secondaryQuizCta.label}
                 </Link>

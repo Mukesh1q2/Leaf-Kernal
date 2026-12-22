@@ -29,6 +29,8 @@ export interface StoreSettings {
   hero_quiz_cta_enabled: boolean;
   hero_quiz_cta_label: string;
   hero_quiz_cta_link: string;
+  hero_carousel_autoplay_enabled: boolean;
+  hero_carousel_interval_seconds: number;
   quality_statement: string;
   stat_plant_based: string;
   stat_heritage: string;
@@ -96,6 +98,8 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   hero_quiz_cta_enabled: true,
   hero_quiz_cta_label: "✨ Take the 60s Quiz",
   hero_quiz_cta_link: "/quiz",
+  hero_carousel_autoplay_enabled: true,
+  hero_carousel_interval_seconds: 6,
   quality_statement: "Pure green goodness and authentic Ayurvedic superfoods, crafted with complete integrity for your everyday wellness.",
   stat_plant_based: "100%",
   stat_heritage: "Pure",
@@ -156,6 +160,14 @@ export function resolveStoreSettings(map: Record<string, string>): StoreSettings
       map.hero_quiz_cta_enabled !== undefined ? map.hero_quiz_cta_enabled !== "false" : true,
     hero_quiz_cta_label: map.hero_quiz_cta_label || DEFAULT_STORE_SETTINGS.hero_quiz_cta_label,
     hero_quiz_cta_link: map.hero_quiz_cta_link || DEFAULT_STORE_SETTINGS.hero_quiz_cta_link,
+    hero_carousel_autoplay_enabled:
+      map.hero_carousel_autoplay_enabled !== undefined
+        ? map.hero_carousel_autoplay_enabled !== "false"
+        : true,
+    hero_carousel_interval_seconds: Math.max(
+      3,
+      Math.min(30, Math.round(Number(map.hero_carousel_interval_seconds) || 6))
+    ),
     quality_statement: map.quality_statement || DEFAULT_STORE_SETTINGS.quality_statement,
     stat_plant_based: map.stat_plant_based || DEFAULT_STORE_SETTINGS.stat_plant_based,
     stat_heritage: map.stat_heritage || DEFAULT_STORE_SETTINGS.stat_heritage,
