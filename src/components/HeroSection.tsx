@@ -51,10 +51,25 @@ function getViewportDevice(): BannerDevice {
   return "desktop";
 }
 
+const HERO_BANNERS_CACHE_KEY = "lk_hero_banners_cache_v1";
+
+function readCachedHeroBanners(): HeroBanner[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(HERO_BANNERS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? filterLiveHeroBanners(parsed as HeroBanner[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 const HeroSection = () => {
   const { settings } = useStoreSettings();
   const secondaryQuizCta = resolveHeroQuizCta(settings);
-  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>([]);
+  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>(readCachedHeroBanners);
+  const [loadingBanners, setLoadingBanners] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -100,9 +115,16 @@ const HeroSection = () => {
         if (mounted) {
           setHeroBanners(valid);
           setCurrentIndex(0);
+          try {
+            window.sessionStorage.setItem(HERO_BANNERS_CACHE_KEY, JSON.stringify(valid));
+          } catch {
+            // Ignore storage quota errors
+          }
         }
       } catch (err) {
         console.warn("Could not load hero banners:", err);
+      } finally {
+        if (mounted) setLoadingBanners(false);
       }
     })();
 
@@ -387,6 +409,18 @@ const HeroSection = () => {
             </button>
           </div>
         )}
+      </section>
+    );
+  }
+
+  if (loadingBanners && heroBanners.length === 0) {
+    return (
+      <section
+        aria-busy="true"
+        aria-label="Loading featured banner"
+        className="relative w-full min-h-[320px] sm:min-h-[420px] lg:min-h-[500px] bg-primary/95 overflow-hidden"
+      >
+        <div className="absolute inset-0 bg-gradient-to-r from-primary via-primary/80 to-primary/60 animate-pulse" />
       </section>
     );
   }

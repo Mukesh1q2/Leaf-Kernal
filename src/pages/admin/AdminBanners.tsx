@@ -365,6 +365,7 @@ const AdminBanners = () => {
       }
 
       clearStoreSettingsCache();
+      try { window.sessionStorage.removeItem("lk_hero_banners_cache_v1"); } catch { /* ignore */ }
       await logAdminActivity({
         action: "update",
         entityType: "site_settings",
